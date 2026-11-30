@@ -36,19 +36,65 @@ struct LiveQuotaTests {
     private actor Transport {
         var calls = 0
         var fail = false
+        var nextResponseGate: AsyncStream<Void>?
         let body: Data
         init(_ body: Data) { self.body = body }
         func setFailure() { fail = true }
-        func send(_ request: URLRequest) throws -> (Data, Int) {
+        func pauseNextResponse(until gate: AsyncStream<Void>) { nextResponseGate = gate }
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
             calls += 1
             #expect(request.url?.absoluteString == "https://chatgpt.com/backend-api/wham/usage")
             #expect(request.httpMethod == "GET")
             #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
             #expect(request.value(forHTTPHeaderField: "ChatGPT-Account-Id") == "synthetic-A")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic")
+            if let gate = nextResponseGate {
+                nextResponseGate = nil
+                for await _ in gate { break }
+            }
             if fail { throw URLError(.notConnectedToInternet) }
             return (body, 200)
         }
+    }
+
+    @MainActor @Test func updatedLocalUsageIsVisibleWhileQuotaResponseIsPending() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent("slow-quota-" + UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try auth(root)
+        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.SlowQuota." + UUID().uuidString))
+        let transport = Transport(response())
+        let time = now
+        let client = LiveQuotaClient(transport: { try await transport.send($0) }, clock: { time })
+        let store = UsageStore(reader: CodexUsageReader(), folderAccess: CodexFolderAccess(defaults: defaults, selectedURL: root),
+                               defaults: defaults, effectsEnabled: false, clock: { time }, quotaClient: client)
+        await store.refresh(userInitiated: true)
+        #expect(store.snapshot.allTime.total == 0)
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 1)
+
+        let record = """
+        {"timestamp":"\(now.ISO8601Format())","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":250,"input_tokens":200,"output_tokens":50}}}}
+        """
+        try record.write(to: sessions.appendingPathComponent("synthetic.jsonl"), atomically: true, encoding: .utf8)
+        let gate = AsyncStream<Void>.makeStream()
+        await transport.pauseNextResponse(until: gate.stream)
+        let refresh = Task { await store.refresh(userInitiated: true) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !store.isWaitingForQuota, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.isWaitingForQuota)
+        #expect(store.isRefreshing)
+        #expect(store.snapshot.allTime.total == 250)
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 1)
+        #expect(store.refreshFeedback == nil)
+
+        gate.continuation.finish()
+        await refresh.value
+        #expect(!store.isRefreshing)
+        #expect(!store.isWaitingForQuota)
+        #expect(store.snapshot.allTime.total == 250)
+        #expect(store.refreshFeedback?.outcome == .noNewSample)
     }
 
     @MainActor @Test func manualRefreshFetchesWithoutNewSessionAndOfflineRefreshKeepsNewerQuota() async throws {

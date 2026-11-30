@@ -41,6 +41,7 @@ extension Notification.Name {
     let resetHistory = ResetHistoryStore()
     var snapshot = ScreenshotFixture.snapshot
     var isRefreshing = false
+    var isWaitingForQuota = false
     var errorMessage: String?
     var refreshFeedback: UsageRefreshFeedback?
     var lastSuccessfulRefresh: Date? = .now

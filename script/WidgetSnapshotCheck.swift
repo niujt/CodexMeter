@@ -13,7 +13,7 @@ struct WidgetSnapshotCheck {
         for family in [WidgetFamily.systemSmall, .systemMedium] {
             for scheme in [ColorScheme.light, .dark] {
                 for state in ["fresh", "yellow", "low", "full", "zero", "stale", "empty", "expired", "unknown-time", "future-time", "unknown-quota",
-                              "incomplete", "incomplete-full", "incomplete-zero", "incomplete-stale"] {
+                              "incomplete", "incomplete-full", "incomplete-zero", "incomplete-stale", "previous-day"] {
                     let isStale = state == "stale" || state == "incomplete-stale"
                     let usedPercent: Double? = switch state {
                     case "yellow": 60 // 40% remaining
@@ -32,7 +32,8 @@ struct WidgetSnapshotCheck {
                         updatedAt: now.addingTimeInterval(isStale ? -3_600 : 0),
                         sampledAt: state == "unknown-time" ? nil : now.addingTimeInterval(isStale ? -3_600 : (state == "future-time" ? 60 : 0)),
                         rateResetsAt: now.addingTimeInterval(state == "expired" ? -60 : 86_400),
-                        sourceIncomplete: state.hasPrefix("incomplete"))
+                        sourceIncomplete: state.hasPrefix("incomplete"),
+                        tokenDay: state == "previous-day" ? Calendar.current.dateInterval(of: .day, for: now.addingTimeInterval(-86_400)) : nil)
                     let width: CGFloat = family == .systemSmall ? 170 : 360
                     let view = CodexMeterWidgetView(entry: UsageEntry(date: now, usage: usage), family: family)
                         .environment(\.colorScheme, scheme)

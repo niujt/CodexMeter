@@ -100,6 +100,17 @@ struct WidgetUsageData: Codable, Sendable, Equatable {
     var sourceIncomplete: Bool? = nil
     var contextID: String? = nil
     var quotaVelocity: Double? = nil
+    /// The reader's calendar day for the totals; a long scan can finish the next day.
+    var tokenDay: DateInterval? = nil
+
+    func resolvedTokenDay(calendar: Calendar = .current) -> DateInterval? {
+        tokenDay ?? calendar.dateInterval(of: .day, for: updatedAt)
+    }
+
+    func hasCurrentTokenTotals(at date: Date, calendar: Calendar = .current) -> Bool {
+        guard let day = resolvedTokenDay(calendar: calendar) else { return false }
+        return day == calendar.dateInterval(of: .day, for: date)
+    }
 
     func isStale(at now: Date) -> Bool {
         now.timeIntervalSince(updatedAt) > 30 * 60
@@ -171,6 +182,7 @@ enum WidgetUsageCache {
         lhs.todayTokens == rhs.todayTokens
             && lhs.weekTokens == rhs.weekTokens
             && lhs.monthTokens == rhs.monthTokens
+            && lhs.resolvedTokenDay() == rhs.resolvedTokenDay()
             && lhs.contextTokens == rhs.contextTokens
             && lhs.contextLimit == rhs.contextLimit
             && lhs.ratePercent == rhs.ratePercent
@@ -188,11 +200,12 @@ struct WidgetTimelineSchedule {
     let reloadAt: Date
     let dates: [Date]
 
-    init(usage: WidgetUsageData?, now: Date) {
+    init(usage: WidgetUsageData?, now: Date, calendar: Calendar = .current) {
         let nextCheck = now.addingTimeInterval(usage == nil ? 300 : 1_800)
+        // WidgetKit can defer a requested reload. Entries must still expire on time.
         let deadlines = [usage?.rateResetsAt, usage?.sampledAt?.addingTimeInterval(QuotaSampleState.lifetime),
-                         usage?.updatedAt.addingTimeInterval(1_801)]
-            .compactMap { $0 }.filter { $0 > now && $0 < nextCheck }
+                         usage?.updatedAt.addingTimeInterval(1_801), usage?.resolvedTokenDay(calendar: calendar)?.end]
+            .compactMap { $0 }.filter { $0 > now }
         reloadAt = nextCheck
         dates = [now] + Array(Set(deadlines + [nextCheck])).sorted()
     }

@@ -3,7 +3,6 @@ import SwiftUI
 @MainActor
 struct PermissionCenterView: View {
     let store: PermissionStore
-    let maximumItems: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,28 +17,28 @@ struct PermissionCenterView: View {
                 }
             }
 
-            let events = Array(store.recentEvents.prefix(maximumItems))
+            let events = store.recentEvents
             if events.isEmpty {
                 Text("暂无权限请求记录")
                     .font(.caption)
                     .foregroundStyle(DashboardPalette.secondaryInk)
             } else {
-                ForEach(events) { event in
-                    PermissionEventRow(event: event, store: store)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(events) { event in
+                            PermissionEventRow(event: event, store: store)
+                        }
+                    }
                 }
-                if store.events.count > maximumItems {
-                    Text("另有 \(store.events.count - maximumItems) 条记录，可在清除历史前保留最多 24 小时。")
-                        .font(.caption2)
-                        .foregroundStyle(DashboardPalette.secondaryInk)
-                }
-            }
+                .frame(height: min(CGFloat(events.count) * 48, 144))
+                .scrollBounceBehavior(.basedOnSize)
 
-            if !events.isEmpty {
                 HStack {
                     Button("打开 Codex") { PermissionAttentionService.shared.openCodex() }
                         .buttonStyle(.borderedProminent)
                     Button("全部已读") { store.markAllSeen() }
                         .buttonStyle(.bordered)
+                        .disabled(store.newCount == 0)
                     Spacer()
                 }
                 .controlSize(.small)
@@ -55,38 +54,57 @@ private struct PermissionEventRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            Circle()
-                .fill(event.status == .new ? Color.orange : DashboardPalette.secondaryInk.opacity(0.45))
-                .frame(width: 7, height: 7)
-                .padding(.top, 5)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(String(event.project.name.prefix(30)))
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                    Text(event.permission.toolName)
-                        .font(.caption2)
-                        .foregroundStyle(DashboardPalette.secondaryInk)
-                    Spacer()
-                    Text(event.receivedAt, style: .relative)
-                        .font(.caption2)
-                        .foregroundStyle(DashboardPalette.secondaryInk)
+            Button {
+                PermissionAttentionService.shared.openCodex(eventID: event.eventId)
+            } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    statusDot
+                    eventDescription
                 }
-                Text(event.actionSummary)
-                    .font(.caption)
-                    .foregroundStyle(DashboardPalette.secondaryInk)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("打开 Codex，并将这条提醒标为已读")
             Button {
                 store.dismiss(event.eventId)
             } label: {
                 Image(systemName: "xmark")
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("忽略这条提醒")
+            .accessibilityLabel("忽略\(event.project.name)的提醒")
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            PermissionAttentionService.shared.openCodex(eventID: event.eventId)
+    }
+
+    private var statusDot: some View {
+        Circle()
+            .fill(event.status == .new ? Color.orange : DashboardPalette.secondaryInk.opacity(0.45))
+            .frame(width: 7, height: 7)
+            .padding(.top, 5)
+            .accessibilityHidden(true)
+    }
+
+    private var eventDescription: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(String(event.project.name.prefix(30)))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Text(event.permission.toolName)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .font(.caption2)
+                    .foregroundStyle(DashboardPalette.secondaryInk)
+                Spacer()
+                Text(event.receivedAt, style: .relative)
+                    .font(.caption2)
+                    .foregroundStyle(DashboardPalette.secondaryInk)
+            }
+            Text(event.actionSummary)
+                .font(.caption)
+                .foregroundStyle(DashboardPalette.secondaryInk)
         }
     }
 }

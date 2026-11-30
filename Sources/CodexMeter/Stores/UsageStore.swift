@@ -41,7 +41,10 @@ final class UsageStore {
     let resetHistory: ResetHistoryStore
     private(set) var snapshot = UsageSnapshot.empty
     private(set) var context: CodexDataContext?
-    private(set) var isRefreshing = false
+    private enum RefreshPhase { case idle, readingFiles, waitingForQuota }
+    private var refreshPhase = RefreshPhase.idle
+    var isRefreshing: Bool { refreshPhase != .idle }
+    var isWaitingForQuota: Bool { refreshPhase == .waitingForQuota }
     private(set) var errorMessage: String?
     private(set) var refreshFeedback: UsageRefreshFeedback?
     private(set) var processedFiles = 0
@@ -75,7 +78,8 @@ final class UsageStore {
     }
 
     var loadingMessage: String {
-        totalFiles == 0 ? "正在查找用量文件…" : "检查文件：\(processedFiles) / \(totalFiles) · 实际读取 \(readFiles) 个 · 复用缓存 \(reusedFiles) 个"
+        if isWaitingForQuota { return "本机用量已读取，正在查询账户额度…" }
+        return totalFiles == 0 ? "正在查找用量文件…" : "检查文件：\(processedFiles) / \(totalFiles) · 实际读取 \(readFiles) 个 · 复用缓存 \(reusedFiles) 个"
     }
     var selectedCodexPath: String {
         if folderAccess.restoreError != nil { return "" }
@@ -110,7 +114,7 @@ final class UsageStore {
             snapshot = .empty
             context = nil
             resetHistory.synchronize(context: nil)
-            isRefreshing = false
+            refreshPhase = .idle
             errorMessage = folderAccess.restoreError
             refreshFeedback = nil
             if effectsEnabled { PermissionAttentionService.shared.configure(paths: nil); publishWidget() }
@@ -131,7 +135,7 @@ final class UsageStore {
         QuotaRateCache.restore(into: &snapshot, scope: next.quotaScope, defaults: defaults, now: clock())
         hasCompleteSnapshot = false
         lastSuccessfulRefresh = nil
-        isRefreshing = false
+        refreshPhase = .idle
         processedFiles = 0; totalFiles = 0; readFiles = 0; reusedFiles = 0
         errorMessage = nil
         refreshFeedback = nil
@@ -169,7 +173,7 @@ final class UsageStore {
         }
         let request = generation
         let now = clock()
-        isRefreshing = true
+        refreshPhase = .readingFiles
         if userInitiated { refreshFeedback = nil }
         processedFiles = 0; totalFiles = 0; readFiles = 0; reusedFiles = 0
         let previous = snapshot
@@ -204,12 +208,19 @@ final class UsageStore {
         loadTask = task
         defer {
             quotaTask?.cancel()
-            if generation == request { isRefreshing = false; loadTask = nil; self.quotaTask = nil }
+            if generation == request { refreshPhase = .idle; loadTask = nil; self.quotaTask = nil }
         }
         do {
             var loaded = try await task.value
             var quotaWarning: String?
             if let quotaTask {
+                guard request == generation else { return }
+                if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
+                guard request == generation else { return }
+                var local = loaded
+                QuotaRateCache.restoreMissing(into: &local, scope: context.quotaScope, defaults: defaults, now: clock())
+                snapshot = local
+                refreshPhase = .waitingForQuota
                 do {
                     let observation = try await quotaTask.value
                     observation.apply(to: &loaded, now: clock())
@@ -240,7 +251,7 @@ final class UsageStore {
             errorMessage = [snapshot.readWarning, cacheWarning, quotaWarning].compactMap { $0 }.joined(separator: "\n")
             if errorMessage?.isEmpty == true { errorMessage = nil }
             if effectsEnabled {
-                publishWidget(forceReload: userInitiated)
+                publishWidget(tokenDay: reader.calendar.dateInterval(of: .day, for: now), forceReload: userInitiated)
                 if snapshot != previous { NotificationCenter.default.post(name: .codexHealthUsageDidRefresh, object: self) }
             }
             if userInitiated {
@@ -259,14 +270,14 @@ final class UsageStore {
         }
     }
 
-    private func publishWidget(forceReload: Bool = false) {
+    private func publishWidget(tokenDay: DateInterval? = nil, forceReload: Bool = false) {
         let usage = WidgetUsageData(todayTokens: snapshot.today.total, weekTokens: snapshot.lastSevenDays.total,
             monthTokens: snapshot.thisMonth.total, contextTokens: snapshot.currentContextUsed,
             contextLimit: snapshot.contextWindow, ratePercent: snapshot.sevenDayRate?.usedPercent,
             rateWindowMinutes: snapshot.sevenDayRate?.windowMinutes, updatedAt: clock(),
             sampledAt: snapshot.mainRateSampledAt, rateResetsAt: snapshot.sevenDayRate?.resetsAt,
             sourceIncomplete: !hasCompleteSnapshot || snapshot.readWarning != nil, contextID: context?.id,
-            quotaVelocity: measuredVelocity?.percentPerHour)
+            quotaVelocity: measuredVelocity?.percentPerHour, tokenDay: tokenDay)
         do {
             try WidgetUsageCache.publish(usage, forceReload: forceReload) {
                 if forceReload,

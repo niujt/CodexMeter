@@ -108,10 +108,13 @@ struct WidgetRefreshTests {
         #expect(WidgetUsageCache.load(from: file) == usage())
     }
 
-    @Test func timelineKeepsExpiryAndStalenessTransitionsWithinItsReloadWindow() {
+    @Test func timelineKeepsExpiryAndStalenessTransitionsEvenIfReloadIsDelayed() {
         let data = usage()
         let schedule = WidgetTimelineSchedule(usage: data, now: now)
-        #expect(schedule.dates == [now, now.addingTimeInterval(900), now.addingTimeInterval(1_800)])
+        #expect(schedule.dates.first == now)
+        #expect(schedule.dates.contains(now.addingTimeInterval(900)))
+        #expect(schedule.dates.contains(now.addingTimeInterval(1_801)))
+        #expect(schedule.dates.contains(now.addingTimeInterval(86_400)))
         #expect(schedule.reloadAt == now.addingTimeInterval(1_800))
         let later = now.addingTimeInterval(1_000)
         let stale = WidgetTimelineSchedule(usage: data, now: later)
@@ -119,10 +122,51 @@ struct WidgetRefreshTests {
         #expect(data.isStale(at: now.addingTimeInterval(1_801)))
         #expect(stale.dates == stale.dates.sorted())
         #expect(Set(stale.dates).count == stale.dates.count)
-        #expect(stale.dates.allSatisfy { $0 >= later && $0 <= stale.reloadAt })
+        #expect(stale.dates.allSatisfy { $0 >= later })
         let expired = WidgetTimelineSchedule(usage: data, now: now.addingTimeInterval(90_000))
         #expect(expired.dates.count == 2)
         #expect(data.recordedRatePercent(at: expired.dates[0]) == nil)
+    }
+
+    @Test func tokenTotalsFollowTheReadersCalendarDayAcrossMidnightAndDST() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, day, hours) in [(3, 8, 23), (11, 1, 25), (11, 30, 24)] {
+            let start = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+            let bucket = try #require(calendar.dateInterval(of: .day, for: start))
+            #expect(bucket.duration == Double(hours) * 3_600)
+            // Simulate reading at 23:59 and publishing after the calendar changes.
+            var data = copy(usage(), updatedAt: bucket.end.addingTimeInterval(30))
+            data.tokenDay = bucket
+            #expect(data.hasCurrentTokenTotals(at: bucket.end.addingTimeInterval(-1), calendar: calendar))
+            #expect(!data.hasCurrentTokenTotals(at: bucket.end, calendar: calendar))
+            #expect(!data.hasCurrentTokenTotals(at: data.updatedAt, calendar: calendar))
+
+            let schedule = WidgetTimelineSchedule(usage: data, now: start, calendar: calendar)
+            #expect(schedule.dates.contains(bucket.end))
+            #expect(schedule.reloadAt < bucket.end)
+
+            let file = try fixture().appendingPathComponent("usage.json")
+            #expect(try WidgetUsageCache.saveIfChanged(data, to: file))
+            data.tokenDay = calendar.dateInterval(of: .day, for: data.updatedAt)
+            #expect(try WidgetUsageCache.saveIfChanged(data, to: file))
+            #expect(WidgetUsageCache.load(from: file)?.hasCurrentTokenTotals(at: bucket.end, calendar: calendar) == true)
+            #expect(try !WidgetUsageCache.saveIfChanged(data, to: file))
+        }
+    }
+
+    @Test func legacyWidgetCacheUsesItsPublishedDateForDailyTotals() throws {
+        let bucket = try #require(Calendar.current.dateInterval(of: .day, for: now))
+        let previous = copy(usage(), updatedAt: bucket.end.addingTimeInterval(-10))
+        let file = try fixture().appendingPathComponent("usage.json")
+        try WidgetUsageCache.save(previous, to: file)
+        let loaded = try #require(WidgetUsageCache.load(from: file))
+        #expect(loaded.tokenDay == nil)
+        #expect(!loaded.hasCurrentTokenTotals(at: bucket.end))
+        var newDay = copy(previous, updatedAt: bucket.end.addingTimeInterval(10))
+        newDay.tokenDay = Calendar.current.dateInterval(of: .day, for: newDay.updatedAt)
+        #expect(try WidgetUsageCache.saveIfChanged(newDay, to: file))
+        #expect(WidgetUsageCache.load(from: file)?.hasCurrentTokenTotals(at: bucket.end) == true)
     }
 
     @Test func remainingQuotaTintUsesExactFiftyAndTwentyPercentBoundaries() {

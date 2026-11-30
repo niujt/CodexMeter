@@ -306,11 +306,8 @@ private struct HealthMenuPopover: View {
             if permissionStore.newCount > 0 || showPermissionHistory {
                 FlatDivider()
                 DisclosureGroup(isExpanded: $permissionsExpanded) {
-                    ScrollView {
-                        PermissionCenterView(store: permissionStore, maximumItems: 2)
-                            .padding(.top, 8)
-                    }
-                    .frame(maxHeight: 220)
+                    PermissionCenterView(store: permissionStore)
+                        .padding(.top, 8)
                 } label: {
                     Label(permissionStore.newCount > 0 ? "\(permissionStore.newCount) 条请求需要关注" : "权限请求记录",
                           systemImage: "exclamationmark.shield")
@@ -373,8 +370,8 @@ private struct HealthMenuPopover: View {
                     ForEach(AppAppearance.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 Button("权限请求记录") {
-                    showPermissionHistory.toggle()
-                    permissionsExpanded = showPermissionHistory || permissionStore.newCount > 0
+                    showPermissionHistory = true
+                    permissionsExpanded = true
                 }
                 Button("重新读取全部记录") {
                     Task { await store.refresh(force: true, userInitiated: true) }

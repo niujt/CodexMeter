@@ -5,6 +5,58 @@ import Testing
 
 @MainActor
 struct PopoverAppearanceTests {
+    @Test func permissionHistoryScrollsBeyondTheLatestTwoRequests() async throws {
+        _ = NSApplication.shared
+        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.PermissionList." + UUID().uuidString))
+        let store = PermissionStore(defaults: defaults)
+        let now = Date.now
+        for index in 1...12 {
+            let received = now.addingTimeInterval(-Double(index))
+            store.ingest(CodexPermissionEvent(
+                eventId: "demo-\(index)", receivedAt: received, sessionId: "demo", turnId: "demo",
+                project: .init(name: "演示项目 \(index)", cwd: "/demo/\(index)"),
+                permission: .init(mode: "default", toolName: "Edit", description: nil, preview: nil),
+                codex: .init(model: "demo")), now: now)
+        }
+        let view = PermissionCenterView(store: store).padding(12).frame(width: 288)
+            .foregroundStyle(DashboardPalette.ink)
+            .tint(DashboardPalette.ink)
+            .background(DashboardPalette.popoverBackground)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .aqua)
+        host.setFrameSize(host.fittingSize)
+        let window = NSWindow(contentRect: host.bounds, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        let scroll = try #require(scrollView(in: host))
+        let document = try #require(scroll.documentView)
+        #expect(scroll.contentSize.height > 0)
+        #expect(document.bounds.height > scroll.contentSize.height * 2)
+        func capture(_ edge: String) throws {
+            guard let path = ProcessInfo.processInfo.environment["CODEX_HEALTH_PREVIEW_DIR"] else { return }
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent("permission-history-\(edge).png"))
+        }
+        try capture("first")
+        let initialOrigin = scroll.documentVisibleRect.origin.y
+        let end = document.isFlipped ? document.bounds.maxY - scroll.contentSize.height : document.bounds.minY
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs(scroll.documentVisibleRect.origin.y - initialOrigin) >= scroll.contentSize.height)
+        try capture("last")
+    }
+
     @Test func popoverUsesAppThemeEvenWhenMenuBarUsesOppositeTheme() throws {
         _ = NSApplication.shared
         for systemName in [NSAppearance.Name.aqua, .darkAqua] {

@@ -26,9 +26,10 @@ struct ProjectsUsageView: View {
         return discovered + followedOnly
     }
 
-    private var totalTokens: Int { projects.reduce(0) { $0 + $1.tokens } }
-
     var body: some View {
+        let projects = self.projects
+        let totalTokens = projects.reduce(0) { $0 + $1.tokens }
+        let followedPaths = Set(pathStore.followedPaths)
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -44,9 +45,13 @@ struct ProjectsUsageView: View {
                 }
                 Button("添加项目目录", systemImage: "folder.badge.plus") { pathStore.addFolder() }
                     .buttonStyle(.bordered)
-                Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.bordered)
-                    .disabled(store.isRefreshing)
+                Button("刷新用量与账户额度", systemImage: "arrow.clockwise") {
+                    Task { await store.refresh(userInitiated: true) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .disabled(store.isRefreshing)
+                .help("刷新用量与账户额度")
             }
 
             HStack(spacing: 12) {
@@ -71,13 +76,13 @@ struct ProjectsUsageView: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 350)
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(projects, id: \.path) { project in
                         ProjectUsageRow(
                             project: project,
                             total: totalTokens,
                             showFullPath: viewState.showsFullProjectPaths,
-                            isFollowed: pathStore.followedPaths.contains(project.path),
+                            isFollowed: followedPaths.contains(project.path),
                             showDetails: { selection = ProjectSelection(path: project.path) },
                             showModel: { selection = ProjectSelection(path: project.path, model: $0) },
                             remove: { pathStore.remove(project.path) }
@@ -147,8 +152,11 @@ private struct ProjectUsageRow: View {
                             .font(.title3).foregroundStyle(DashboardPalette.secondaryInk).frame(width: 28)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(project.name).font(.headline)
-                            Text(showFullPath ? (project.path.isEmpty ? "会话未提供工作目录" : project.path) : project.name)
-                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
+                            if showFullPath {
+                                Text(project.path.isEmpty ? "会话未提供工作目录" : project.path)
+                                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 5) {
@@ -162,9 +170,10 @@ private struct ProjectUsageRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("查看 \(project.name) 的用量记录")
+                .help(project.path.isEmpty ? "查看未归属路径的用量记录" : "查看用量记录\n\(project.path)")
                 .accessibilityLabel("查看 \(project.name) 的用量记录")
                 .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话")
+                .accessibilityHint(Text(verbatim: project.path))
                 if isFollowed {
                     Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }
                         .buttonStyle(.plain).help("移除关注目录")

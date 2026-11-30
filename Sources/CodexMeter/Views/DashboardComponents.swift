@@ -30,7 +30,9 @@ struct UsageRefreshStatusView: View {
     }
 
     private var message: String {
-        if store.isRefreshing { return "正在刷新本机用量…" }
+        if store.isRefreshing {
+            return store.isWaitingForQuota ? "正在查询账户额度…" : "正在刷新本机用量…"
+        }
         if store.errorMessage != nil {
             return feedback?.outcome == .failed ? "刷新失败，请查看提示" : "读取不完整，请查看提示"
         }

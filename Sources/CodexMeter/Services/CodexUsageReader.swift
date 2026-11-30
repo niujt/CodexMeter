@@ -14,7 +14,7 @@ actor CodexUsageReader {
     }
 
     private let fileManager: FileManager
-    private let calendar: Calendar
+    let calendar: Calendar
     private struct CachedFile: Codable {
         let fingerprint: FileFingerprint
         // Resume before EOF projection so trailing usage and aborts stay in their turn.

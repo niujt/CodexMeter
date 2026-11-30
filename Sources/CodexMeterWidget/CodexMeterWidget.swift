@@ -146,10 +146,17 @@ struct CodexMeterWidgetView: View {
                     Text("本机 Token").font(.system(size: 11, weight: .medium))
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    metric("今天", incomplete ? nil : usage.todayTokens)
-                    metric("近 7 天", incomplete ? nil : usage.weekTokens)
-                    metric("本月", incomplete ? nil : usage.monthTokens)
+                if incomplete || usage.hasCurrentTokenTotals(at: entry.date) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        metric("今天", incomplete ? nil : usage.todayTokens)
+                        metric("近 7 天", incomplete ? nil : usage.weekTokens)
+                        metric("本月", incomplete ? nil : usage.monthTokens)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("等待今日统计").font(.system(size: 13, weight: .medium))
+                        Text("打开主应用更新").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
                 }
 
                 contextSummary(usage, incomplete: incomplete)
