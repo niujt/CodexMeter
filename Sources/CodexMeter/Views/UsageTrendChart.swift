@@ -42,6 +42,30 @@ struct UsageTrendChart: View {
     let samples: [TrendPoint]
     let hourly: Bool
     let style: TrendChartStyle
+
+    var body: some View {
+        if let maximum = samples.lazy.compactMap(\.tokens).max() {
+            if style == .bars {
+                TrendBars(samples: samples, hourly: hourly, maximum: max(1, maximum))
+            } else {
+                ContinuousTrendChart(
+                    samples: samples, segments: TrendSeries.contiguousSegments(samples),
+                    maximum: max(1, maximum), hourly: hourly, style: style
+                )
+            }
+        } else {
+            ContentUnavailableView("暂无已记录用量", systemImage: "chart.bar.xaxis")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct ContinuousTrendChart: View {
+    let samples: [TrendPoint]
+    let segments: [[TrendPoint]]
+    let maximum: Int
+    let hourly: Bool
+    let style: TrendChartStyle
     @State private var hovered: TrendPoint?
 
     private var domain: ClosedRange<Date> {
@@ -51,24 +75,15 @@ struct UsageTrendChart: View {
     }
 
     var body: some View {
-        if style == .bars {
-            TrendBars(samples: samples, hourly: hourly)
-        } else {
-            chart
-        }
-    }
-
-    private var chart: some View {
-        let segments = TrendSeries.contiguousSegments(samples)
-        let maximum = max(1, samples.compactMap(\.tokens).max() ?? 1)
-        return Chart {
-            ForEach(Array(segments.enumerated()), id: \.offset) { segmentID, segment in
-                ForEach(segment) { point in
+        Chart {
+            ForEach(segments.indices, id: \.self) { segmentID in
+                ForEach(segments[segmentID]) { point in
                     if style == .area {
                         AreaMark(x: .value("时间", point.date), y: .value("Token", point.tokens ?? 0),
                                  series: .value("连续记录", segmentID))
                             .foregroundStyle(DashboardPalette.chart.opacity(0.18))
                             .interpolationMethod(.linear)
+                            .accessibilityHidden(true)
                     }
                     if style != .points {
                         LineMark(x: .value("时间", point.date), y: .value("Token", point.tokens ?? 0),
@@ -76,6 +91,7 @@ struct UsageTrendChart: View {
                             .foregroundStyle(DashboardPalette.chart)
                             .lineStyle(StrokeStyle(lineWidth: 2))
                             .interpolationMethod(.linear)
+                            .accessibilityHidden(true)
                     }
                     PointMark(x: .value("时间", point.date), y: .value("Token", point.tokens ?? 0))
                         .foregroundStyle(DashboardPalette.chart)
@@ -86,6 +102,7 @@ struct UsageTrendChart: View {
                 RuleMark(x: .value("所选时间", hovered.date))
                     .foregroundStyle(DashboardPalette.secondaryInk.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .accessibilityHidden(true)
             }
         }
         .chartXScale(domain: domain)
@@ -113,14 +130,18 @@ struct UsageTrendChart: View {
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let location):
-                            guard let plotFrame = proxy.plotFrame else { return }
+                            guard let plotFrame = proxy.plotFrame else {
+                                hovered = nil
+                                return
+                            }
                             let frame = geometry[plotFrame]
                             guard frame.contains(location),
                                   let date: Date = proxy.value(atX: location.x - frame.minX) else {
                                 hovered = nil
                                 return
                             }
-                            hovered = samples.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+                            let point = samples.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+                            if hovered != point { hovered = point }
                         case .ended:
                             hovered = nil
                         }
@@ -129,25 +150,26 @@ struct UsageTrendChart: View {
         }
         .overlay(alignment: .topTrailing) {
             if let hovered {
-                Text(detail(hovered))
+                Text(hovered.formattedDetail)
                     .font(.caption2).padding(6)
                     .background(DashboardPalette.surface, in: RoundedRectangle(cornerRadius: 6))
                     .allowsHitTesting(false)
-            } else if samples.allSatisfy({ $0.tokens == nil }) {
-                Text("暂无已记录用量")
-                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                    .accessibilityHidden(true)
             }
         }
         .onChange(of: style) { _, _ in hovered = nil }
         .onChange(of: samples) { _, _ in hovered = nil }
         .accessibilityLabel(style.title)
-        .accessibilityValue("已记录 \(samples.compactMap(\.tokens).count) 个时间段；缺少记录的时间段不连线，也不作为零消耗")
+        .accessibilityValue("已记录 \(segments.reduce(0) { $0 + $1.count }) 个时间段，缺少记录的时间段保留空白")
     }
+}
 
-    private func detail(_ point: TrendPoint) -> String {
-        let zone = TimeZone.current.abbreviation(for: point.date) ?? ""
-        let value = point.tokens.map { "\(UsageFormatters.tokens($0)) Token" } ?? "未记录"
-        return "\(point.date.formatted(date: .abbreviated, time: .shortened)) \(zone) · \(value)"
+extension TrendPoint {
+    var formattedDetail: String {
+        let zone = TimeZone.current.abbreviation(for: date)
+        let time = date.formatted(date: .abbreviated, time: .shortened)
+        let value = tokens.map { "\($0.formatted()) Token" } ?? "未记录 Token 增量"
+        return [time, zone, "·", value].compactMap { $0 }.joined(separator: " ")
     }
 }
 

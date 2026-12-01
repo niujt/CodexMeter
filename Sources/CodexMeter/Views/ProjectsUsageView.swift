@@ -6,6 +6,7 @@ struct ProjectsUsageView: View {
     let pathStore: ProjectPathStore
     @Bindable var viewState: DashboardViewState
     @State private var selection: ProjectSelection?
+    @FocusState private var searchFocused: Bool
 
     init(store: UsageStore, pathStore: ProjectPathStore, viewState: DashboardViewState? = nil) {
         self.store = store
@@ -30,6 +31,11 @@ struct ProjectsUsageView: View {
         let projects = self.projects
         let totalTokens = projects.reduce(0) { $0 + $1.tokens }
         let followedPaths = Set(pathStore.followedPaths)
+        let query = viewState.projectSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visibleProjects = query.isEmpty ? projects : projects.filter {
+            $0.name.localizedStandardContains(query) || $0.path.localizedStandardContains(query)
+        }
+        let visibleTokens = query.isEmpty ? totalTokens : visibleProjects.reduce(0) { $0 + $1.tokens }
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -63,8 +69,9 @@ struct ProjectsUsageView: View {
                 Toggle("显示完整路径", isOn: $viewState.showsFullProjectPaths)
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                projectSearchField
                 Spacer()
-                Text("\(projects.count) 个项目 · \(UsageFormatters.tokens(totalTokens)) Token")
+                Text("\(visibleProjects.count) 个项目 · \(UsageFormatters.tokens(visibleTokens)) Token")
                     .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
             }
 
@@ -75,9 +82,16 @@ struct ProjectsUsageView: View {
                     description: Text("继续使用 Codex 后会自动从会话的工作目录归类；也可以手动添加关注目录。")
                 )
                 .frame(maxWidth: .infinity, minHeight: 350)
+            } else if visibleProjects.isEmpty {
+                ContentUnavailableView {
+                    Label("没有匹配的项目", systemImage: "magnifyingglass")
+                } actions: {
+                    Button("清除搜索", action: clearSearch)
+                }
+                .frame(maxWidth: .infinity, minHeight: 350)
             } else {
                 LazyVStack(spacing: 0) {
-                    ForEach(projects, id: \.path) { project in
+                    ForEach(visibleProjects, id: \.path) { project in
                         ProjectUsageRow(
                             project: project,
                             total: totalTokens,
@@ -112,6 +126,42 @@ struct ProjectsUsageView: View {
                 )
             }
         }
+    }
+
+    private var projectSearchField: some View {
+        HStack(spacing: 6) {
+            Button("聚焦项目搜索", systemImage: "magnifyingglass") { searchFocused = true }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(DashboardPalette.secondaryInk)
+                .keyboardShortcut("f", modifiers: .command)
+                .help("搜索项目（⌘F）")
+            TextField("搜索项目名称或路径", text: $viewState.projectSearch)
+                .textFieldStyle(.plain)
+                .accessibilityLabel("搜索项目名称或路径")
+                .focused($searchFocused)
+                .onKeyPress(.escape) {
+                    guard !viewState.projectSearch.isEmpty else { return .ignored }
+                    clearSearch()
+                    return .handled
+                }
+            if !viewState.projectSearch.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill", action: clearSearch)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(DashboardPalette.secondaryInk)
+                    .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .frame(minWidth: 145, maxWidth: 250)
+    }
+
+    private func clearSearch() {
+        viewState.projectSearch = ""
+        searchFocused = true
     }
 }
 
@@ -203,6 +253,7 @@ private struct ProjectUsageRow: View {
             }
             ProgressView(value: Double(project.tokens), total: Double(max(1, total)))
                 .tint(DashboardPalette.progress)
+                .accessibilityLabel("占此时间范围全部项目的 Token 比例")
         }
         .padding(.vertical, 18)
         .overlay(alignment: .bottom) { FlatDivider() }

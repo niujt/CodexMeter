@@ -137,6 +137,29 @@ struct LiveQuotaTests {
         #expect(restarted.snapshot.mainRateSampledAt == now)
     }
 
+    @MainActor @Test func accountQuotaPollingRecoversAfterClockMovesBackward() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent("quota-clock-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+        try auth(root)
+        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.QuotaClock." + UUID().uuidString))
+        let transport = Transport(response())
+        let initialTime = now
+        var time = initialTime
+        let client = LiveQuotaClient(transport: { try await transport.send($0) }, clock: { initialTime })
+        let store = UsageStore(reader: CodexUsageReader(),
+            folderAccess: CodexFolderAccess(defaults: defaults, selectedURL: root),
+            defaults: defaults, effectsEnabled: false, clock: { time }, quotaClient: client)
+
+        await store.refreshIfNeeded()
+        #expect(await transport.calls == 1)
+        time = initialTime.addingTimeInterval(-60)
+        await store.refreshIfNeeded()
+        #expect(await transport.calls == 2)
+        time = initialTime.addingTimeInterval(-59)
+        await store.refreshIfNeeded()
+        #expect(await transport.calls == 2)
+    }
+
     @Test func changedAccountAndRejectedResponsesNeverApplyQuota() async throws {
         let root = TestFixtureDirectory.root.appendingPathComponent("live-quota-account-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

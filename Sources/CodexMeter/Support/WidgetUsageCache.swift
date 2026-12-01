@@ -36,7 +36,8 @@ struct QuotaSampleState {
         return "\(isStale ? "旧采样" : "额度采样") · \(time) · 非实时"
     }
     static func deadlines(sampledAt: Date?, resetsAt: Date?, now: Date = .now) -> [Date] {
-        [sampledAt?.addingTimeInterval(lifetime), resetsAt].compactMap { $0 }.filter { $0 > now }.sorted()
+        [sampledAt, sampledAt?.addingTimeInterval(lifetime), resetsAt]
+            .compactMap { $0 }.filter { $0 > now }.sorted()
     }
 }
 
@@ -86,6 +87,8 @@ enum QuotaRunway: Equatable {
 }
 
 struct WidgetUsageData: Codable, Sendable, Equatable {
+    static let sourceFreshnessLifetime: TimeInterval = 30 * 60
+
     let todayTokens: Int
     let weekTokens: Int
     let monthTokens: Int
@@ -113,7 +116,8 @@ struct WidgetUsageData: Codable, Sendable, Equatable {
     }
 
     func isStale(at now: Date) -> Bool {
-        now.timeIntervalSince(updatedAt) > 30 * 60
+        let age = now.timeIntervalSince(updatedAt)
+        return age < 0 || age >= Self.sourceFreshnessLifetime
     }
 
     func currentRatePercent(at now: Date) -> Double? {
@@ -201,12 +205,17 @@ struct WidgetTimelineSchedule {
     let dates: [Date]
 
     init(usage: WidgetUsageData?, now: Date, calendar: Calendar = .current) {
-        let nextCheck = now.addingTimeInterval(usage == nil ? 300 : 1_800)
-        // WidgetKit can defer a requested reload. Entries must still expire on time.
-        let deadlines = [usage?.rateResetsAt, usage?.sampledAt?.addingTimeInterval(QuotaSampleState.lifetime),
-                         usage?.updatedAt.addingTimeInterval(1_801), usage?.resolvedTokenDay(calendar: calendar)?.end]
+        reloadAt = now.addingTimeInterval(usage == nil ? 300 : WidgetUsageData.sourceFreshnessLifetime)
+        guard let usage else {
+            dates = [now]
+            return
+        }
+        // WidgetKit can defer a reload. Archived entries still need to change when the data ages out.
+        let quotaDeadlines = QuotaSampleState.deadlines(sampledAt: usage.sampledAt, resetsAt: usage.rateResetsAt, now: now)
+        let tokenDay = usage.resolvedTokenDay(calendar: calendar)
+        let sourceDeadlines = [usage.updatedAt, usage.updatedAt.addingTimeInterval(WidgetUsageData.sourceFreshnessLifetime),
+                               tokenDay?.start, tokenDay?.end]
             .compactMap { $0 }.filter { $0 > now }
-        reloadAt = nextCheck
-        dates = [now] + Array(Set(deadlines + [nextCheck])).sorted()
+        dates = [now] + Set(quotaDeadlines + sourceDeadlines).sorted()
     }
 }

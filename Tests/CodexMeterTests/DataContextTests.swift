@@ -294,6 +294,31 @@ struct DataContextTests {
         #expect(store.errorMessage?.contains("重新选择") == true)
     }
 
+    @MainActor @Test func openingDashboardAtMidnightRefreshesEvenInsidePollingInterval() async throws {
+        let (root, defaults) = try fixture()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let midnight = calendar.startOfDay(for: now)
+        var time = midnight.addingTimeInterval(-60)
+        try token(at: time, total: 100).write(to: root.appendingPathComponent("session.jsonl"), atomically: true, encoding: .utf8)
+        let store = UsageStore(reader: CodexUsageReader(calendar: calendar),
+            folderAccess: CodexFolderAccess(defaults: defaults, selectedURL: root),
+            defaults: defaults, effectsEnabled: false, clock: { time })
+
+        await store.refreshIfNeeded()
+        #expect(store.snapshot.today.total == 100)
+        let lastRefresh = store.lastSuccessfulRefresh
+        time = midnight.addingTimeInterval(-1)
+        await store.refreshIfNeeded()
+        #expect(store.lastSuccessfulRefresh == lastRefresh)
+
+        time = midnight
+        await store.refreshIfNeeded()
+        #expect(store.lastSuccessfulRefresh == midnight)
+        #expect(store.snapshot.today.total == 0)
+        #expect(store.snapshot.lastSevenDays.total == 100)
+    }
+
     @Test func resetHistoryDiscardsResponseIfAccountChangesDuringRequest() async throws {
         let (root, defaults) = try fixture()
         try Self.auth(home: root, account: "A", at: now)

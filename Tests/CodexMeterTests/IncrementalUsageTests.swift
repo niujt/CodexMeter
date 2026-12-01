@@ -137,6 +137,49 @@ struct IncrementalUsageTests {
         #expect(reset == expected)
     }
 
+    @Test func futureShortQuotaBecomesVisibleWithoutAnyFileChanges() async throws {
+        let fixture = try fixture()
+        let reset = now.addingTimeInterval(60)
+        let quota = line(5, type: "event_msg", payload: ["type": "token_count", "info": NSNull(),
+            "rate_limits": ["limit_id": "codex", "primary": ["used_percent": 35,
+                "window_minutes": 300, "resets_at": reset.timeIntervalSince1970]]])
+        try write([token(-10, output: 100), quota], to: fixture.file, newline: true)
+        let reader = reader(fixture)
+        let before = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(before.primaryRate == nil)
+        let waiting = try await reader.load(now: now.addingTimeInterval(2), codexHome: fixture.root)
+        #expect(waiting == before)
+        #expect(await reader.reusedAggregateCount == 1)
+
+        let observedAt = now.addingTimeInterval(5)
+        let observed = try await reader.load(now: observedAt, codexHome: fixture.root)
+        #expect(observed.primaryRate?.usedPercent == 35)
+        #expect(observed.primaryRateSampledAt == observedAt)
+        #expect(await reader.parsedFileCount == 0)
+        #expect(observed == (try await reference(fixture: fixture, at: observedAt)))
+    }
+
+    @Test func retryPersistsSummariesFromCancelledRefresh() async throws {
+        let fixture = try fixture()
+        try write([token(-10, output: 100)], to: fixture.file, newline: true)
+        let reader = reader(fixture)
+        let interrupted = Task {
+            try await reader.loadWithActivity(now: now, codexHome: fixture.root, onFileProgress: { checked, total in
+                if checked == total { withUnsafeCurrentTask { $0?.cancel() } }
+            }, onActivity: nil)
+        }
+        await #expect(throws: CancellationError.self) { try await interrupted.value }
+        #expect(await reader.parsedFileCount == 1)
+        #expect(await reader.persistedSummaryCount == 0)
+
+        let retried = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(await reader.parsedFileCount == 0)
+        #expect(await reader.persistedSummaryCount == 1)
+        let restarted = CodexUsageReader(calendar: calendar, cacheDirectory: fixture.cache)
+        #expect(try await restarted.load(now: now, codexHome: fixture.root) == retried)
+        #expect(await restarted.parsedFileCount == 0)
+    }
+
     @Test func appendedReadCostIsBoundedForLongSessions() async throws {
         let fixture = try fixture()
         let lines = (0..<2_000).map { token(-100, output: $0 + 1) }
@@ -189,6 +232,19 @@ struct IncrementalUsageTests {
         #expect(await reader.readByteCount < 2 * 1024 * 1024)
         #expect(recovered.allTime.output == 200)
         #expect(recovered == (try await reference(fixture: fixture, at: now)))
+    }
+
+    @Test func oversizedLineWithNewlineInTheSameChunkIsSkipped() async throws {
+        let fixture = try fixture()
+        let prefix = String(token(-20, output: 9_000).dropLast()) + #", "padding":""#
+        let suffix = #""}"#
+        let padding = String(repeating: "x", count: 16 * 1024 * 1024 + 1 - prefix.utf8.count - suffix.utf8.count)
+        try write([token(-100, output: 100), prefix + padding + suffix, token(-10, output: 200)],
+                  to: fixture.file, newline: true)
+
+        let result = try await reader(fixture).load(now: now, codexHome: fixture.root)
+        #expect(result.allTime.output == 200)
+        #expect(result.readWarning?.contains("1 条记录无法解析") == true)
     }
 
     @Test func oversizedCompactionIsIgnoredAcrossRestartAndAppend() async throws {

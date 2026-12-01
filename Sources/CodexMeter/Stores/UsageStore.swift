@@ -53,6 +53,7 @@ final class UsageStore {
     private(set) var reusedFiles = 0
     private var hasCompleteSnapshot = false
     private(set) var lastSuccessfulRefresh: Date?
+    @ObservationIgnored private var lastSuccessfulTokenDay: DateInterval?
     @ObservationIgnored private let reader: CodexUsageReader
     @ObservationIgnored private let quotaClient: LiveQuotaClient?
     @ObservationIgnored private var quotaTask: Task<LiveQuotaObservation, Error>?
@@ -110,6 +111,9 @@ final class UsageStore {
             loadTask?.cancel()
             quotaTask?.cancel()
             lastQuotaAttempt = nil
+            lastSuccessfulTokenDay = nil
+            lastSuccessfulRefresh = nil
+            hasCompleteSnapshot = false
             generation = UUID()
             snapshot = .empty
             context = nil
@@ -135,6 +139,7 @@ final class UsageStore {
         QuotaRateCache.restore(into: &snapshot, scope: next.quotaScope, defaults: defaults, now: clock())
         hasCompleteSnapshot = false
         lastSuccessfulRefresh = nil
+        lastSuccessfulTokenDay = nil
         refreshPhase = .idle
         processedFiles = 0; totalFiles = 0; readFiles = 0; reusedFiles = 0
         errorMessage = nil
@@ -159,13 +164,20 @@ final class UsageStore {
 
     func refreshIfNeeded() async {
         synchronizeContext()
-        if let lastSuccessfulRefresh, clock().timeIntervalSince(lastSuccessfulRefresh) >= 0,
-           clock().timeIntervalSince(lastSuccessfulRefresh) < RefreshPolicy.interval(defaults: defaults) { return }
-        await refresh()
+        let now = clock()
+        if let lastSuccessfulTokenDay, let lastSuccessfulRefresh,
+           now >= lastSuccessfulTokenDay.start, now < lastSuccessfulTokenDay.end,
+           RefreshPolicy.nextRefreshDate(lastAttempt: lastSuccessfulRefresh,
+                                         interval: RefreshPolicy.interval(defaults: defaults), now: now) > now { return }
+        await refreshCurrentContext(force: false, userInitiated: false)
     }
 
     func refresh(force: Bool = false, userInitiated: Bool = false) async {
         synchronizeContext()
+        await refreshCurrentContext(force: force, userInitiated: userInitiated)
+    }
+
+    private func refreshCurrentContext(force: Bool, userInitiated: Bool) async {
         guard !isRefreshing else { return }
         guard let context else {
             if userInitiated { refreshFeedback = .init(outcome: .failed, checkedAt: clock(), detail: errorMessage) }
@@ -173,13 +185,16 @@ final class UsageStore {
         }
         let request = generation
         let now = clock()
+        let tokenDay = reader.calendar.dateInterval(of: .day, for: now)
         refreshPhase = .readingFiles
         if userInitiated { refreshFeedback = nil }
         processedFiles = 0; totalFiles = 0; readFiles = 0; reusedFiles = 0
         let previous = snapshot
         let quotaTask: Task<LiveQuotaObservation, Error>?
+        let quotaCheckDue = RefreshPolicy.nextRefreshDate(lastAttempt: lastQuotaAttempt,
+                                                         interval: RefreshPolicy.interval(defaults: defaults), now: now) == now
         if let quotaClient, context.quotaScope != nil,
-           userInitiated || force || lastQuotaAttempt == nil || now.timeIntervalSince(lastQuotaAttempt!) >= RefreshPolicy.interval(defaults: defaults) {
+           userInitiated || force || quotaCheckDue {
             lastQuotaAttempt = now
             quotaTask = Task { try await quotaClient.load(context: context) }
         } else {
@@ -232,9 +247,10 @@ final class UsageStore {
             if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
             guard request == generation else { return }
             hasCompleteSnapshot = true
-            lastSuccessfulRefresh = clock()
-            processedFiles = loaded.fileCount
             let completedAt = clock()
+            lastSuccessfulRefresh = completedAt
+            lastSuccessfulTokenDay = tokenDay
+            processedFiles = loaded.fileCount
             QuotaRateCache.restoreMissing(into: &loaded, scope: context.quotaScope, defaults: defaults, now: completedAt)
             snapshot = loaded
             QuotaRateCache.save(loaded, scope: context.quotaScope, defaults: defaults, now: completedAt)
@@ -251,7 +267,7 @@ final class UsageStore {
             errorMessage = [snapshot.readWarning, cacheWarning, quotaWarning].compactMap { $0 }.joined(separator: "\n")
             if errorMessage?.isEmpty == true { errorMessage = nil }
             if effectsEnabled {
-                publishWidget(tokenDay: reader.calendar.dateInterval(of: .day, for: now), forceReload: userInitiated)
+                publishWidget(tokenDay: tokenDay, forceReload: userInitiated)
                 if snapshot != previous { NotificationCenter.default.post(name: .codexHealthUsageDidRefresh, object: self) }
             }
             if userInitiated {

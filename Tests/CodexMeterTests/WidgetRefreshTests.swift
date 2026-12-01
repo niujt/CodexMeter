@@ -102,7 +102,7 @@ struct WidgetRefreshTests {
         try Data("incomplete cache".utf8).write(to: file)
         #expect(WidgetUsageCache.load(from: file) == nil)
         let schedule = WidgetTimelineSchedule(usage: WidgetUsageCache.load(from: file), now: now)
-        #expect(schedule.dates == [now, now.addingTimeInterval(300)])
+        #expect(schedule.dates == [now])
         #expect(schedule.reloadAt == now.addingTimeInterval(300))
         #expect(try WidgetUsageCache.saveIfChanged(usage(), to: file))
         #expect(WidgetUsageCache.load(from: file) == usage())
@@ -113,19 +113,38 @@ struct WidgetRefreshTests {
         let schedule = WidgetTimelineSchedule(usage: data, now: now)
         #expect(schedule.dates.first == now)
         #expect(schedule.dates.contains(now.addingTimeInterval(900)))
-        #expect(schedule.dates.contains(now.addingTimeInterval(1_801)))
+        let sourceExpires = now.addingTimeInterval(WidgetUsageData.sourceFreshnessLifetime)
+        #expect(schedule.dates.contains(sourceExpires))
         #expect(schedule.dates.contains(now.addingTimeInterval(86_400)))
         #expect(schedule.reloadAt == now.addingTimeInterval(1_800))
         let later = now.addingTimeInterval(1_000)
         let stale = WidgetTimelineSchedule(usage: data, now: later)
-        #expect(stale.dates.contains(now.addingTimeInterval(1_801)))
-        #expect(data.isStale(at: now.addingTimeInterval(1_801)))
+        #expect(stale.dates.contains(sourceExpires))
+        #expect(!stale.dates.contains(stale.reloadAt))
+        #expect(!data.isStale(at: sourceExpires.addingTimeInterval(-0.5)))
+        #expect(data.isStale(at: sourceExpires))
         #expect(stale.dates == stale.dates.sorted())
         #expect(Set(stale.dates).count == stale.dates.count)
         #expect(stale.dates.allSatisfy { $0 >= later })
         let expired = WidgetTimelineSchedule(usage: data, now: now.addingTimeInterval(90_000))
-        #expect(expired.dates.count == 2)
+        #expect(expired.dates.count == 1)
         #expect(data.recordedRatePercent(at: expired.dates[0]) == nil)
+    }
+
+    @Test func timelineRevalidatesSourceAndQuotaAtTheirOwnTimestampsAfterClockRollback() {
+        let futureCheck = now.addingTimeInterval(10)
+        let futureSample = now.addingTimeInterval(60)
+        var data = copy(usage(), updatedAt: futureCheck)
+        data.sampledAt = futureSample
+        let schedule = WidgetTimelineSchedule(usage: data, now: now)
+
+        #expect(data.isStale(at: now))
+        #expect(!data.isStale(at: futureCheck))
+        #expect(data.recordedRatePercent(at: futureCheck) == nil)
+        #expect(data.recordedRatePercent(at: futureSample) == 21)
+        #expect(schedule.dates.contains(futureCheck))
+        #expect(schedule.dates.contains(futureSample))
+        #expect(schedule.dates.contains(futureSample.addingTimeInterval(QuotaSampleState.lifetime)))
     }
 
     @Test func tokenTotalsFollowTheReadersCalendarDayAcrossMidnightAndDST() throws {

@@ -30,7 +30,8 @@ struct UsageEntry: TimelineEntry {
 
 private struct UsageProvider: TimelineProvider {
     func placeholder(in context: Context) -> UsageEntry {
-        UsageEntry(date: .now, usage: .init(
+        let now = Date.now
+        return UsageEntry(date: now, usage: .init(
             todayTokens: 59_400,
             weekTokens: 235_000,
             monthTokens: 861_000,
@@ -38,19 +39,24 @@ private struct UsageProvider: TimelineProvider {
             contextLimit: 258_400,
             ratePercent: 16,
             rateWindowMinutes: 10_080,
-            updatedAt: .now, sampledAt: .now, rateResetsAt: .now.addingTimeInterval(86_400)
+            updatedAt: now, sampledAt: now, rateResetsAt: now.addingTimeInterval(86_400)
         ))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (UsageEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : UsageEntry(date: .now, usage: WidgetUsageCache.load()))
+        completion(context.isPreview ? placeholder(in: context) : loadEntry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
-        let entry = UsageEntry(date: .now, usage: WidgetUsageCache.load())
+        let entry = loadEntry()
         let schedule = WidgetTimelineSchedule(usage: entry.usage, now: entry.date)
         let entries = schedule.dates.map { UsageEntry(date: $0, usage: entry.usage) }
         completion(Timeline(entries: entries, policy: .after(schedule.reloadAt)))
+    }
+
+    private func loadEntry() -> UsageEntry {
+        let usage = WidgetUsageCache.load()
+        return UsageEntry(date: .now, usage: usage)
     }
 }
 
@@ -68,10 +74,11 @@ struct CodexMeterWidgetView: View {
     var body: some View {
         Group {
             if let usage = entry.usage {
+                let quota = WidgetQuotaPresentation(usage: usage, at: entry.date)
                 if family == .systemSmall {
-                    smallContent(usage)
+                    smallContent(quota, incomplete: usage.sourceIncomplete == true)
                 } else {
-                    mediumContent(usage)
+                    mediumContent(usage, quota: quota)
                 }
             } else {
                 emptyContent
@@ -82,24 +89,21 @@ struct CodexMeterWidgetView: View {
         .containerBackground(.background, for: .widget)
     }
 
-    private func smallContent(_ usage: WidgetUsageData) -> some View {
-        let status = quotaStatus(usage)
-        let incomplete = usage.sourceIncomplete == true
-        return VStack(spacing: 0) {
+    private func smallContent(_ quota: WidgetQuotaPresentation, incomplete: Bool) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(quotaTitle(usage, status: status))
+                Text(quota.title)
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.85)
+                    .accessibilityHidden(true)
                 Spacer(minLength: 0)
-                statusIcon(status, color: quotaColor(usage))
+                statusIcon(quota)
             }
             Spacer(minLength: 4)
-            quotaRing(usage, size: incomplete ? 64 : 72)
+            quotaRing(quota, size: incomplete ? 64 : 72)
             Spacer(minLength: 4)
             VStack(spacing: 2) {
-                resetTime(usage)
-                sampleTime(usage)
-                runwaySummary(usage)
+                quotaDetails(quota)
                 if incomplete { sourceIncompleteNotice }
             }
             .font(.system(size: 10))
@@ -107,32 +111,25 @@ struct CodexMeterWidgetView: View {
         }
     }
 
-    private func mediumContent(_ usage: WidgetUsageData) -> some View {
-        let status = quotaStatus(usage)
+    private func mediumContent(_ usage: WidgetUsageData, quota: WidgetQuotaPresentation) -> some View {
+        let status = quota.status
         let incomplete = usage.sourceIncomplete == true
         return HStack(alignment: .top, spacing: 16) {
             VStack(spacing: 4) {
                 HStack(spacing: 4) {
-                    Text(quotaTitle(usage, status: status))
+                    Text(quota.title)
                         .font(.system(size: 11, weight: .medium))
+                        .accessibilityHidden(true)
                     if status != .recorded {
-                        statusIcon(status, color: quotaColor(usage))
+                        statusIcon(quota)
                     }
                 }
                 .lineLimit(1).minimumScaleFactor(0.85)
 
-                quotaRing(usage, size: status == .recorded || status == .low ? 66 : 72)
+                quotaRing(quota, size: status == .recorded || status == .low ? 66 : 72)
 
                 VStack(spacing: 2) {
-                    if status == .waitingForCycle {
-                        Text("等待新周期采样")
-                    } else {
-                        resetTime(usage)
-                        if usage.recordedRatePercent(at: entry.date) != nil {
-                            sampleTime(usage)
-                        }
-                        runwaySummary(usage)
-                    }
+                    quotaDetails(quota)
                 }
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -143,7 +140,7 @@ struct CodexMeterWidgetView: View {
                 if incomplete {
                     sourceIncompleteNotice
                 } else {
-                    Text("本机 Token").font(.system(size: 11, weight: .medium))
+                    tokenSourceLabel(usage, isStale: quota.sourceIsStale)
                 }
 
                 if incomplete || usage.hasCurrentTokenTotals(at: entry.date) {
@@ -168,11 +165,38 @@ struct CodexMeterWidgetView: View {
     }
 
     @ViewBuilder
-    private func runwaySummary(_ usage: WidgetUsageData) -> some View {
-        if !usage.isStale(at: entry.date) {
-            let runway = usage.quotaRunway(at: entry.date)
-            if runway != .waiting {
-                Text(runway.summary)
+    private func tokenSourceLabel(_ usage: WidgetUsageData, isStale: Bool) -> some View {
+        if isStale {
+            Label("本机 Token · 上次统计", systemImage: "clock")
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .help(usage.updatedAt > entry.date ? "检查时间待校准，打开主应用更新" :
+                      "检查于 \(usage.updatedAt.formatted(date: .abbreviated, time: .shortened))，打开主应用更新")
+        } else {
+            Text("本机 Token").font(.system(size: 11, weight: .medium))
+        }
+    }
+
+    @ViewBuilder
+    private func quotaDetails(_ quota: WidgetQuotaPresentation) -> some View {
+        if quota.status == .waitingForCycle {
+            Text("等待新周期采样")
+        } else if quota.status == .waitingForSample {
+            Text("打开主应用同步")
+        } else {
+            if let reset = quota.sample.resetsAt {
+                Text("\(reset, format: .dateTime.month().day().hour().minute()) 重置")
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            if let date = quota.sample.sampledAt {
+                let format: Date.FormatStyle = Calendar.current.isDate(date, inSameDayAs: entry.date)
+                    ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute()
+                Text("\(quota.status == .stale ? "旧采样" : "采样") \(date, format: format) · 非实时")
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .help("\(quota.sample.description)\(quota.status == .stale ? " · 打开主应用更新" : "")")
+            }
+            if quota.runway != .waiting {
+                Text(quota.runway.summary)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1).minimumScaleFactor(0.85)
@@ -193,18 +217,15 @@ struct CodexMeterWidgetView: View {
         }
     }
 
-    private func quotaRing(_ usage: WidgetUsageData, size: CGFloat) -> some View {
-        let sample = usage.quotaSample(at: entry.date)
-        let remaining = sample.recordedPercent.map { min(1, max(0, (100 - $0) / 100)) }
-        let color = quotaColor(usage)
-        return ZStack {
+    private func quotaRing(_ quota: WidgetQuotaPresentation, size: CGFloat) -> some View {
+        ZStack {
             Circle().stroke(.secondary.opacity(0.13), lineWidth: 6)
-            if let remaining, remaining > 0 {
+            if let remaining = quota.remainingFraction, remaining > 0 {
                 Circle().trim(from: 0, to: remaining)
-                    .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .stroke(quota.color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
-            Text(remainingText(usage))
+            Text(quota.remainingText)
                 .font(.system(size: size < 70 ? 23 : 27, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.55)
@@ -213,20 +234,16 @@ struct CodexMeterWidgetView: View {
         .padding(3)
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(quotaTitle(usage, status: quotaStatus(usage)))，\(remainingText(usage))。\(quotaStatus(usage).help)")
+        .accessibilityLabel(quota.title)
+        .accessibilityValue(quota.remainingFraction == nil ? quota.status.help : "\(quota.remainingText)。\(quota.status.help)")
     }
 
-    private func quotaColor(_ usage: WidgetUsageData) -> Color {
-        let tint = usage.quotaSample(at: entry.date).remainingTint
-        return tint == .unknown ? .secondary : DashboardPalette.quotaColor(tint)
-    }
-
-    private func statusIcon(_ status: WidgetQuotaStatus, color: Color) -> some View {
-        Image(systemName: status.symbol)
+    private func statusIcon(_ quota: WidgetQuotaPresentation) -> some View {
+        Image(systemName: quota.status.symbol)
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(status == .low ? color : .secondary)
-            .accessibilityLabel(status.help)
-            .help(status.help)
+            .foregroundStyle(quota.status == .low ? quota.color : .secondary)
+            .accessibilityHidden(true)
+            .help(quota.status.help)
     }
 
     private var sourceIncompleteNotice: some View {
@@ -235,53 +252,6 @@ struct CodexMeterWidgetView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .help("本地用量尚未完整读取；打开主应用检查读取状态。额度采样时间单独显示。")
-    }
-
-    private func quotaStatus(_ usage: WidgetUsageData) -> WidgetQuotaStatus {
-        guard let percent = usage.recordedRatePercent(at: entry.date) else {
-            if let resetsAt = usage.rateResetsAt, resetsAt <= entry.date { return .waitingForCycle }
-            return .waitingForSample
-        }
-        if usage.quotaSample(at: entry.date).isStale || usage.isStale(at: entry.date) { return .stale }
-        return 100 - percent < 20 ? .low : .recorded
-    }
-
-    private func quotaTitle(_ usage: WidgetUsageData, status: WidgetQuotaStatus) -> String {
-        let period = switch usage.rateWindowMinutes {
-        case 10_080: "7 天"
-        case 300: "5 小时"
-        default: ""
-        }
-        switch status {
-        case .recorded, .low: return "\(period)剩余额度"
-        case .stale: return "\(period)上次剩余"
-        case .waitingForCycle: return "额度待更新"
-        case .waitingForSample: return "等待额度采样"
-        }
-    }
-
-    private func sampleTime(_ usage: WidgetUsageData) -> some View {
-        let sample = usage.quotaSample(at: entry.date)
-        let isOld = sample.isStale || usage.isStale(at: entry.date)
-        return Group {
-            if let date = sample.sampledAt, sample.hasValidTime {
-                Text("\(isOld ? "旧采样" : "采样") \(date, format: .dateTime.hour().minute()) · 非实时")
-            } else {
-                Text("采样时间未知 · 非实时")
-            }
-        }
-        .lineLimit(1).minimumScaleFactor(0.85)
-        .help("\(sample.description)\(isOld ? " · 打开主应用更新" : "")")
-    }
-
-    @ViewBuilder
-    private func resetTime(_ usage: WidgetUsageData) -> some View {
-        if let resetsAt = usage.rateResetsAt, usage.recordedRatePercent(at: entry.date) != nil {
-            Text("\(resetsAt, format: .dateTime.month().day().hour().minute()) 重置")
-                .lineLimit(1).minimumScaleFactor(0.8)
-        } else {
-            Text("打开主应用同步").lineLimit(1)
-        }
     }
 
     @ViewBuilder
@@ -325,15 +295,18 @@ struct CodexMeterWidgetView: View {
     }
 
     private func metric(_ label: String, _ value: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let fullValue = value.map { "\($0.formatted()) Token" } ?? "统计未完整读取"
+        return VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
             Text(value.map { compact($0) } ?? "—")
                 .font(.system(size: 16, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                .accessibilityLabel(value.map { $0.formatted() } ?? "统计未完整读取")
-                .help(value.map { "\($0.formatted()) Token" } ?? "统计未完整读取")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(fullValue)
+        .help(fullValue)
     }
 
     private func compact(_ value: Int) -> String {
@@ -345,9 +318,46 @@ struct CodexMeterWidgetView: View {
         default: value.formatted()
         }
     }
+}
 
-    private func remainingText(_ usage: WidgetUsageData) -> String {
-        usage.quotaSample(at: entry.date).recordedRemaining.map { "\($0)%" } ?? "—"
+private struct WidgetQuotaPresentation {
+    let sample: QuotaSampleState
+    let sourceIsStale: Bool
+    let remainingFraction: Double?
+    let remainingText: String
+    let status: WidgetQuotaStatus
+    let title: String
+    let color: Color
+    let runway: QuotaRunway
+
+    init(usage: WidgetUsageData, at date: Date) {
+        sample = usage.quotaSample(at: date)
+        sourceIsStale = usage.isStale(at: date)
+        let remaining = sample.recordedPercent.map { 100 - $0 }
+        remainingFraction = remaining.map { $0 / 100 }
+        remainingText = remaining.map { "\(Int($0.rounded()))%" } ?? "—"
+        if let remaining {
+            status = sourceIsStale || sample.isStale ? .stale : (remaining < 20 ? .low : .recorded)
+        } else if let reset = sample.resetsAt, reset <= date {
+            status = .waitingForCycle
+        } else {
+            status = .waitingForSample
+        }
+        let period = switch usage.rateWindowMinutes {
+        case 10_080: "7 天"
+        case 300: "5 小时"
+        default: ""
+        }
+        title = switch status {
+        case .recorded, .low: "\(period)剩余额度"
+        case .stale: "\(period)上次剩余"
+        case .waitingForCycle: "额度待更新"
+        case .waitingForSample: "等待额度采样"
+        }
+        let tint = sample.remainingTint
+        color = tint == .unknown ? .secondary : DashboardPalette.quotaColor(tint)
+        runway = sourceIsStale ? .waiting : QuotaRunway.evaluate(sample: sample, windowMinutes: usage.rateWindowMinutes,
+                                                               measuredVelocity: usage.quotaVelocity)
     }
 }
 

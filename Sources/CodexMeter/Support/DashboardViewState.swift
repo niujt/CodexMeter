@@ -6,11 +6,12 @@ import Observation
 @Observable
 final class DashboardViewState {
     var projectRange = ProjectRange.sevenDays
+    var projectSearch = ""
     var showsFullProjectPaths = false
     var trendGranularity = TrendGranularity.daily
     var historyRange = HistoryRange.thirtyDays
-    var historyModel = "全部"
-    var historyProject = "全部"
+    var historyModel: String?
+    var historyProject: String?
     var showsAllHistoryCycles = false
 
     @ObservationIgnored private var historyContextID: String?
@@ -21,18 +22,18 @@ final class DashboardViewState {
         guard !hasHistoryContext || historyContextID != contextID else { return }
         hasHistoryContext = true
         historyContextID = contextID
-        historyModel = "全部"
-        historyProject = "全部"
+        historyModel = nil
+        historyProject = nil
         showsAllHistoryCycles = false
     }
 
     /// A model or project can also disappear as the local 30-day window advances.
     func reconcileHistoryFilters(with records: [UsageRecord]) {
-        if historyModel != "全部", !records.contains(where: { $0.model == historyModel }) {
-            historyModel = "全部"
+        if let historyModel, !records.contains(where: { $0.model == historyModel }) {
+            self.historyModel = nil
         }
-        if historyProject != "全部", !records.contains(where: { $0.project == historyProject }) {
-            historyProject = "全部"
+        if let historyProject, !records.contains(where: { $0.project == historyProject }) {
+            self.historyProject = nil
         }
     }
 }

@@ -12,7 +12,7 @@ struct WidgetSnapshotCheck {
         let now = Date(timeIntervalSince1970: 1_791_961_200)
         for family in [WidgetFamily.systemSmall, .systemMedium] {
             for scheme in [ColorScheme.light, .dark] {
-                for state in ["fresh", "yellow", "low", "full", "zero", "stale", "empty", "expired", "unknown-time", "future-time", "unknown-quota",
+                for state in ["fresh", "yellow", "low", "full", "zero", "stale", "source-stale", "empty", "expired", "unknown-time", "future-time", "unknown-quota",
                               "incomplete", "incomplete-full", "incomplete-zero", "incomplete-stale", "previous-day"] {
                     let isStale = state == "stale" || state == "incomplete-stale"
                     let usedPercent: Double? = switch state {
@@ -29,7 +29,7 @@ struct WidgetSnapshotCheck {
                         monthTokens: state == "incomplete-zero" ? 0 : 1_792_003_171,
                         contextTokens: 141_007, contextLimit: 475_000,
                         ratePercent: usedPercent, rateWindowMinutes: 10_080,
-                        updatedAt: now.addingTimeInterval(isStale ? -3_600 : 0),
+                        updatedAt: now.addingTimeInterval(isStale ? -3_600 : (state == "source-stale" ? -WidgetUsageData.sourceFreshnessLifetime : 0)),
                         sampledAt: state == "unknown-time" ? nil : now.addingTimeInterval(isStale ? -3_600 : (state == "future-time" ? 60 : 0)),
                         rateResetsAt: now.addingTimeInterval(state == "expired" ? -60 : 86_400),
                         sourceIncomplete: state.hasPrefix("incomplete"),

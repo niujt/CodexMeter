@@ -73,8 +73,8 @@ struct DashboardInteractionTests {
 
         // Root view synchronization does not depend on the history page being present.
         state.synchronizeHistoryContext("directory-b/account-b")
-        #expect(state.historyModel == "全部")
-        #expect(state.historyProject == "全部")
+        #expect(state.historyModel == nil)
+        #expect(state.historyProject == nil)
         #expect(!state.showsAllHistoryCycles)
         #expect(state.historyRange == .sevenDays)
 
@@ -88,8 +88,8 @@ struct DashboardInteractionTests {
         #expect(state.showsAllHistoryCycles)
 
         state.synchronizeHistoryContext(nil)
-        #expect(state.historyModel == "全部")
-        #expect(state.historyProject == "全部")
+        #expect(state.historyModel == nil)
+        #expect(state.historyProject == nil)
     }
 
     @Test @MainActor func historyReconciliationOnlyResetsSelectionsMissingFromLoadedRecords() {
@@ -100,10 +100,55 @@ struct DashboardInteractionTests {
         let records = [UsageRecord(date: .now, project: "/current-project", model: "main", tokens: 10)]
         state.reconcileHistoryFilters(with: records)
         #expect(state.historyModel == "main")
-        #expect(state.historyProject == "全部")
+        #expect(state.historyProject == nil)
         state.reconcileHistoryFilters(with: [])
+        #expect(state.historyModel == nil)
+        #expect(state.historyProject == nil)
+    }
+
+    @Test func historyCombinesSameHourAndPreservesDistinctModelsAndDirectories() {
+        let calendar = calendar("Asia/Shanghai")
+        let first = date("2026-10-23T11:00:00+08:00")
+        let last = date("2026-10-24T10:00:00+08:00")
+        let records = [
+            UsageRecord(date: first, project: "/a/app", model: "main", tokens: 4),
+            UsageRecord(date: last, project: "/b/app", model: "main", tokens: 8),
+            UsageRecord(date: first, project: "/a/app", model: "spark", tokens: 2),
+            UsageRecord(date: first, project: "/b/app", model: "main", tokens: 7),
+            UsageRecord(date: first, project: "/a/app", model: "main", tokens: 12),
+            UsageRecord(date: last.addingTimeInterval(3_600), project: "/future/notes", model: "future", tokens: 50)
+        ]
+        let history = HistoryRecordsPresentation(records: records, range: first...last,
+                                                 model: nil, project: nil, calendar: calendar)
+        #expect(history.rowCount == 4)
+        #expect(history.total == 33)
+        #expect(history.days.map(\.date) == [calendar.startOfDay(for: last), calendar.startOfDay(for: first)])
+        #expect(history.days.map(\.total) == [8, 25])
+        #expect(history.days.last?.rows.map(\.tokens) == [16, 2, 7])
+        #expect(history.projects.map(\.title) == ["/a/app", "/b/app", "notes"])
+        #expect(history.models == ["future", "main", "spark"])
+    }
+
+    @Test @MainActor func historyFiltersTreatAllAndEmptyProjectAsSeparateSelections() {
+        let now = date("2026-10-24T10:00:00+08:00")
+        let records = [
+            UsageRecord(date: now, project: "", model: "全部", tokens: 6),
+            UsageRecord(date: now, project: "/app", model: "全部", tokens: 5),
+            UsageRecord(date: now, project: "", model: "main", tokens: 8)
+        ]
+        let state = DashboardViewState()
+        state.historyModel = "全部"
+        state.historyProject = ""
+        state.reconcileHistoryFilters(with: records)
         #expect(state.historyModel == "全部")
-        #expect(state.historyProject == "全部")
+        #expect(state.historyProject == "")
+
+        let history = HistoryRecordsPresentation(records: records, range: now...now,
+                                                 model: state.historyModel, project: state.historyProject,
+                                                 calendar: calendar("Asia/Shanghai"))
+        #expect(history.rowCount == 1)
+        #expect(history.total == 6)
+        #expect(history.projects.first?.title == "未归属路径")
     }
 
     @Test func hourlySeriesKeepsGapsDistinctFromExplicitZeroAndAggregatesModels() {

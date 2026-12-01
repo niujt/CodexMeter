@@ -3,7 +3,7 @@ import CryptoKit
 
 actor CodexUsageReader {
     private static let cacheVersion = 6
-    private static let parserVersion = 1
+    private static let parserVersion = 2
     private static let maximumRecordBytes = 16 * 1024 * 1024
     private struct FileFingerprint: Equatable, Codable {
         let path: String
@@ -24,8 +24,10 @@ actor CodexUsageReader {
         let parserVersion: Int?
 
         var needsReparse: Bool {
+            // Old summaries can differ only when they had warnings or could hold an oversized record.
             parserVersion != CodexUsageReader.parserVersion
-                && (fragmentSummary ?? summary).malformedLines > 0
+                && ((fragmentSummary ?? summary).malformedLines > 0
+                    || fingerprint.size > CodexUsageReader.maximumRecordBytes)
         }
     }
     private struct AppendCheckpoint: Codable {
@@ -54,11 +56,10 @@ actor CodexUsageReader {
     private var loadInProgress = false
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
     private var aggregateDate: Date?
-    private var nextFutureCompletion: Date?
+    private var nextProjectionChangeAt: Date?
 
     private var fileCache: [String: CachedFile] = [:]
     private var cacheRoot: String?
-    private var cacheNeedsPersistence = false
     private var dirtyCachePaths = Set<String>()
     private var cacheManifestChanged = false
     private(set) var cacheWarning: String?
@@ -129,15 +130,14 @@ actor CodexUsageReader {
     }
 
     private func cacheURL(for root: String) -> URL? {
+        guard let cacheDirectory else { return nil }
         let key = SHA256.hash(data: Data(root.utf8)).map { String(format: "%02x", $0) }.joined()
-        return cacheDirectory?.appendingPathComponent(key + ".plist")
+        return cacheDirectory.appendingPathComponent(key + ".plist")
     }
 
-    private func fileCacheURL(root: String, path: String) -> URL? {
-        guard let index = cacheURL(for: root) else { return nil }
+    private func fileCacheURL(in directory: URL, path: String) -> URL {
         let key = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
-        return index.deletingPathExtension().appendingPathExtension("summaries")
-            .appendingPathComponent(key + ".plist")
+        return directory.appendingPathComponent(key + ".plist")
     }
 
     private func restoreCache(for root: String) -> [String: CachedFile] {
@@ -150,11 +150,12 @@ actor CodexUsageReader {
             cacheManifestChanged = true
             return [:]
         }
+        let summariesDirectory = url.deletingPathExtension().appendingPathExtension("summaries")
+        let decoder = PropertyListDecoder()
         var restored: [String: CachedFile] = [:]
         for path in cache.paths {
-            guard let fileURL = fileCacheURL(root: root, path: path),
-                  let data = try? Data(contentsOf: fileURL),
-                  let entry = try? PropertyListDecoder().decode(DiskFileCache.self, from: data),
+            guard let data = try? Data(contentsOf: fileCacheURL(in: summariesDirectory, path: path)),
+                  let entry = try? decoder.decode(DiskFileCache.self, from: data),
                   entry.version == Self.cacheVersion, entry.root == root,
                   entry.calendarID == cache.calendarID, entry.timeZoneID == cache.timeZoneID,
                   entry.file.fingerprint.path == path else { continue }
@@ -165,35 +166,38 @@ actor CodexUsageReader {
     }
 
     private func persistCache(for root: String) {
-        guard let url = cacheURL(for: root) else { return }
+        guard cacheManifestChanged || !dirtyCachePaths.isEmpty, let url = cacheURL(for: root) else { return }
         // Each changed session writes one summary; unchanged summaries stay untouched.
         do {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
+            let summariesDirectory = url.deletingPathExtension().appendingPathExtension("summaries")
+            if !dirtyCachePaths.isEmpty {
+                try fileManager.createDirectory(at: summariesDirectory, withIntermediateDirectories: true)
+            }
+            let calendarID = String(describing: calendar.identifier)
+            let timeZoneID = calendar.timeZone.identifier
             for path in dirtyCachePaths.sorted() {
-                guard let cached = fileCache[path], let fileURL = fileCacheURL(root: root, path: path) else {
+                guard let cached = fileCache[path] else {
                     dirtyCachePaths.remove(path)
                     continue
                 }
-                try fileManager.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let fileURL = fileCacheURL(in: summariesDirectory, path: path)
                 let payload = DiskFileCache(version: Self.cacheVersion, root: root,
-                    calendarID: String(describing: calendar.identifier), timeZoneID: calendar.timeZone.identifier, file: cached)
+                    calendarID: calendarID, timeZoneID: timeZoneID, file: cached)
                 try encoder.encode(payload).write(to: fileURL, options: .atomic)
                 persistedSummaryCount += 1
                 dirtyCachePaths.remove(path)
             }
             if cacheManifestChanged {
                 let payload = DiskCache(version: Self.cacheVersion, root: root,
-                    calendarID: String(describing: calendar.identifier), timeZoneID: calendar.timeZone.identifier,
-                    paths: fileCache.keys.sorted())
+                    calendarID: calendarID, timeZoneID: timeZoneID, paths: fileCache.keys.sorted())
                 try encoder.encode(payload).write(to: url, options: .atomic)
                 cacheManifestChanged = false
             }
-            cacheNeedsPersistence = false
             cacheWarning = nil
         } catch {
-            cacheNeedsPersistence = true
             cacheWarning = "统计缓存保存失败，下次启动可能需要重新读取：\(error.localizedDescription)"
         }
     }
@@ -225,7 +229,6 @@ actor CodexUsageReader {
             cacheManifestChanged = false
             fileCache = restoreCache(for: root.path)
             cacheRoot = root.path
-            cacheNeedsPersistence = false
             cacheWarning = nil
             directoryCache = [:]
             sortedFiles = []
@@ -239,6 +242,8 @@ actor CodexUsageReader {
         let startOfToday = calendar.startOfDay(for: now)
         let sevenDaysAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
         let thirtyDaysAgo = calendar.date(byAdding: .day, value: -29, to: startOfToday) ?? startOfToday
+        let speedWindowStart = now.addingTimeInterval(-RecentReplySpeed.windowSeconds)
+        let timelineSince = max(thirtyDaysAgo, quotaSince)
         // Directory enumeration can return the physical path (such as /private/var)
         // even when the configured root uses its system alias.
         var rootPaths = [root.path]
@@ -255,7 +260,6 @@ actor CodexUsageReader {
             archivePrefixes.contains { path.hasPrefix($0) }
         }
 
-        var cacheChanged = false
         var missingArchives: [String: CachedFile] = [:]
         for path in Set(fileCache.keys).subtracting(paths) {
             guard let cached = fileCache[path] else { continue }
@@ -265,10 +269,10 @@ actor CodexUsageReader {
                 missingArchives[path] = cached
             } else {
                 fileCache[path] = nil
-                cacheChanged = true
+                dirtyCachePaths.remove(path)
+                cacheManifestChanged = true
             }
         }
-        if cacheChanged { cacheManifestChanged = true }
         parsedFileCount = 0
         reusedFileCount = 0
         incrementalFileCount = 0
@@ -280,17 +284,17 @@ actor CodexUsageReader {
         if !force, aggregateQuotaSince == quotaSince, scannedFingerprints.count == files.count,
            scannedFingerprints == aggregateFingerprints,
            let previous = aggregateSnapshot, let date = aggregateDate,
-           nextFutureCompletion == nil || now < nextFutureCompletion!,
+           nextProjectionChangeAt.map({ now < $0 }) ?? true,
            now >= date, calendar.dateInterval(of: .hour, for: now)?.start == calendar.dateInterval(of: .hour, for: date)?.start,
            ![previous.primaryRate, previous.secondaryRate, previous.mainMenuRate, previous.sparkRate]
             .compactMap({ $0 }).contains(where: { $0.resetsAt > date && $0.resetsAt <= now }) {
             var reused = previous
             reused.replySpeedSamples = reused.replySpeedSamples.filter {
-                $0.completedAt > now.addingTimeInterval(-RecentReplySpeed.windowSeconds) && $0.completedAt <= now
+                $0.completedAt > speedWindowStart && $0.completedAt <= now
             }
             reusedFileCount = files.count
             reusedAggregateCount = files.count
-            if cacheChanged || cacheNeedsPersistence { persistCache(for: root.path) }
+            persistCache(for: root.path)
             await onActivity?(0, reusedFileCount)
             await onFileProgress?(files.count, files.count)
             await onProgress?(reused, files.count, files.count)
@@ -353,7 +357,31 @@ actor CodexUsageReader {
         var failedFiles = 0
         var malformedLines = 0
         var cycleTokens: [QuotaCycleKey: Int] = [:]
+        var latestSampleByCycle: [QuotaCycleKey: RateTimelineEvent] = [:]
         var latestContextTimestamp = Date.distantPast
+        var nextProjectionChange: Date?
+
+        func recordFutureChange(at date: Date) {
+            nextProjectionChange = min(nextProjectionChange ?? date, date)
+        }
+
+        // Codex follows the canonical quota even when a different model reports more recently.
+        func observeRateEvent(_ rateEvent: QuotaEvent) {
+            guard rateEvent.timestamp >= quotaSince else { return }
+            guard rateEvent.timestamp <= now else {
+                recordFutureChange(at: rateEvent.timestamp)
+                return
+            }
+            let isPreferred = isCanonicalQuota(rateEvent.rateLimitID)
+            if isPreferred { hasCanonicalQuotaObservation = true }
+            if shouldReplaceRateEvent(current: latestRateEvent, candidate: rateEvent, candidateIsPreferred: isPreferred) {
+                latestRateEvent = (rateEvent, isPreferred)
+                snapshot.primaryRate = activeRate(rateEvent.primaryRate, at: now)
+                snapshot.primaryRateSampledAt = snapshot.primaryRate == nil ? nil : rateEvent.timestamp
+                snapshot.secondaryRate = activeRate(rateEvent.secondaryRate, at: now)
+            }
+        }
+
         func finalizedSnapshot() -> UsageSnapshot {
             var snapshot = snapshot
             // Once the canonical bucket has been observed, an alternate bucket is
@@ -367,18 +395,13 @@ actor CodexUsageReader {
             snapshot.selectedRateLimitID = selectedMainMenuRate?.limitID
 
             // Preserve exact reset boundaries, including multiple resets on one day.
-            let relevantTimeline = snapshot.rateTimeline.filter {
-                snapshot.selectedRateLimitID == nil || $0.limitID == snapshot.selectedRateLimitID
-            }
-            var latestSampleByCycle: [QuotaCycleKey: RateTimelineEvent] = [:]
-            for event in relevantTimeline {
-                let key = QuotaCycleKey(limitID: event.limitID, resetsAt: event.resetsAt)
-                if let existing = latestSampleByCycle[key], existing.date >= event.date { continue }
+            let selectedLimitID = snapshot.selectedRateLimitID
+            snapshot.rateTimeline = latestSampleByCycle.compactMap { key, event -> RateTimelineEvent? in
+                guard selectedLimitID == nil || key.limitID == selectedLimitID else { return nil }
                 var event = event
                 event.tokens = cycleTokens[key, default: 0]
-                latestSampleByCycle[key] = event
-            }
-            snapshot.rateTimeline = latestSampleByCycle.values.sorted {
+                return event
+            }.sorted {
                 if $0.date != $1.date { return $0.date > $1.date }
                 if $0.resetsAt != $1.resetsAt { return $0.resetsAt > $1.resetsAt }
                 return ($0.limitID ?? "") < ($1.limitID ?? "")
@@ -441,8 +464,7 @@ actor CodexUsageReader {
                     try Task.checkCancellation()
                     let parsed = try parseSession(file, fingerprint: fingerprint,
                                                   cached: force ? nil : fileCache[file.path],
-                                                  speedWindowStart: now.addingTimeInterval(-RecentReplySpeed.windowSeconds))
-                    cacheChanged = true
+                                                  speedWindowStart: speedWindowStart)
                     // Do not cache a moving target; retry it on the next refresh.
                     if try fileFingerprint(for: file) == fingerprint {
                         if fileCache[file.path] == nil { cacheManifestChanged = true }
@@ -451,6 +473,7 @@ actor CodexUsageReader {
                     } else {
                         if fileCache[file.path] != nil { cacheManifestChanged = true }
                         fileCache[file.path] = nil
+                        dirtyCachePaths.remove(file.path)
                     }
                     summary = displayedSummary(parsed)
                 }
@@ -471,8 +494,12 @@ actor CodexUsageReader {
             guard summary.latestEvent != nil || summary.latestQuotaEvent != nil else { continue }
             snapshot.sessionCount += 1
             snapshot.allTime = snapshot.allTime + summary.total
-            snapshot.replySpeedSamples += summary.replySpeedSamples.filter {
-                $0.completedAt > now.addingTimeInterval(-RecentReplySpeed.windowSeconds) && $0.completedAt <= now
+            for sample in summary.replySpeedSamples where sample.completedAt > speedWindowStart {
+                if sample.completedAt > now {
+                    recordFutureChange(at: sample.completedAt)
+                } else {
+                    snapshot.replySpeedSamples.append(sample)
+                }
             }
             accumulateUsage(summary, session: session, status: isArchived(file.path) ? .archived : .active)
             if let event = summary.latestEvent, event.timestamp > latestContextTimestamp {
@@ -482,33 +509,18 @@ actor CodexUsageReader {
                 snapshot.lastUpdated = event.timestamp
             }
 
-            // The official Codex status panel follows the newest event from the
-            // canonical Codex quota. Other model buckets (for example
-            // codex_bengalfox) can emit a newer event with a different reset
-            // time; letting those events win makes the main percentage jump
-            // back to 100% immediately after a weekly reset.
-            let eligibleEvents = (summary.quotaSamples.values.map(\.event) + [summary.latestQuotaEvent].compactMap { $0 } + [summary.preferredRateEvent].compactMap { $0 })
-                .filter { $0.timestamp >= quotaSince && $0.timestamp <= now }
-            for rateEvent in eligibleEvents {
-                let eventIsPreferred = isCanonicalQuota(rateEvent.rateLimitID)
-                if eventIsPreferred { hasCanonicalQuotaObservation = true }
-                if shouldReplaceRateEvent(current: latestRateEvent, candidate: rateEvent, candidateIsPreferred: eventIsPreferred) {
-                    latestRateEvent = (rateEvent, eventIsPreferred)
-                    snapshot.primaryRate = activeRate(rateEvent.primaryRate, at: now)
-                    snapshot.primaryRateSampledAt = snapshot.primaryRate == nil ? nil : rateEvent.timestamp
-                    snapshot.secondaryRate = activeRate(rateEvent.secondaryRate, at: now)
-                    snapshot.selectedRateLimitID = rateEvent.rateLimitID
+            for (key, usage) in summary.quotaUsage where key.date >= quotaSince && !isSparkModel(key.model) {
+                if key.date > now {
+                    recordFutureChange(at: key.date)
+                } else {
+                    cycleTokens[key.cycle, default: 0] += usage.total
                 }
             }
 
-            for (key, usage) in summary.quotaUsage where key.date >= quotaSince && key.date <= now && !isSparkModel(key.model) {
-                cycleTokens[key.cycle, default: 0] += usage.total
-            }
-
-            for sample in summary.quotaSamples.values where sample.event.timestamp >= max(thirtyDaysAgo, quotaSince) && sample.event.timestamp <= now {
-                guard let window = [sample.event.primaryRate, sample.event.secondaryRate]
-                    .compactMap({ $0 })
-                    .first(where: { $0.windowMinutes == 10_080 }) else { continue }
+            for sample in summary.quotaSamples.values {
+                observeRateEvent(sample.event)
+                guard sample.event.timestamp >= timelineSince && sample.event.timestamp <= now else { continue }
+                guard let window = sample.event.weeklyWindow else { continue }
                 if isSparkModel(sample.model) {
                     guard window.resetsAt > now else { continue }
                     if sample.event.timestamp >= latestSparkRateTimestamp {
@@ -517,14 +529,11 @@ actor CodexUsageReader {
                         latestSparkRateTimestamp = sample.event.timestamp
                     }
                 } else {
-                    snapshot.rateTimeline.append(
-                        RateTimelineEvent(
-                            date: sample.event.timestamp,
-                            usedPercent: window.usedPercent,
-                            resetsAt: window.resetsAt,
-                            limitID: sample.event.rateLimitID
-                        )
-                    )
+                    let key = QuotaCycleKey(limitID: sample.event.rateLimitID, resetsAt: window.resetsAt)
+                    if latestSampleByCycle[key].map({ $0.date < sample.event.timestamp }) ?? true {
+                        latestSampleByCycle[key] = RateTimelineEvent(date: sample.event.timestamp,
+                            usedPercent: window.usedPercent, resetsAt: window.resetsAt, limitID: sample.event.rateLimitID)
+                    }
                     guard window.resetsAt > now else { continue }
                     let candidate = (window: window, timestamp: sample.event.timestamp, limitID: sample.event.rateLimitID)
                     if isCanonicalQuota(sample.event.rateLimitID) {
@@ -536,6 +545,8 @@ actor CodexUsageReader {
                     }
                 }
             }
+            if let event = summary.latestQuotaEvent { observeRateEvent(event) }
+            if let event = summary.preferredRateEvent { observeRateEvent(event) }
         }
 
         if !files.isEmpty, failedFiles == files.count {
@@ -547,8 +558,8 @@ actor CodexUsageReader {
             if presentSessionIDs.contains(session.id) {
                 // A restored or moved rollout still contributes through its current path.
                 fileCache[path] = nil
+                dirtyCachePaths.remove(path)
                 cacheManifestChanged = true
-                cacheChanged = true
             } else {
                 accumulateUsage(summary, session: session, status: .deleted)
             }
@@ -566,17 +577,14 @@ actor CodexUsageReader {
         await onFileProgress?(files.count, files.count)
         await onProgress?(result, files.count, files.count)
         try Task.checkCancellation()
-        if cacheChanged || cacheNeedsPersistence { persistCache(for: root.path) }
+        persistCache(for: root.path)
         if failedFiles == 0, scannedFingerprints.count == files.count,
            files.allSatisfy({ fileCache[$0.path]?.fingerprint == scannedFingerprints[$0.path] }) {
             aggregateSnapshot = result
             aggregateFingerprints = scannedFingerprints
             aggregateDate = now
             aggregateQuotaSince = quotaSince
-            nextFutureCompletion = files.compactMap { fileCache[$0.path] }.flatMap {
-                let summary = displayedSummary($0)
-                return summary.replySpeedSamples.map(\.completedAt) + summary.quotaSamples.values.map { $0.event.timestamp } + summary.quotaUsage.keys.map(\.date)
-            }.filter { $0 > now }.min()
+            nextProjectionChangeAt = nextProjectionChange
         }
         return result
     }
@@ -729,7 +737,12 @@ actor CodexUsageReader {
                 let end = buffer.distance(from: buffer.startIndex, to: newline)
                 if !droppingOversizedLine {
                     let start = buffer.index(buffer.startIndex, offsetBy: consumed)
-                    consume(Data(buffer[start..<newline]), into: &summary, isFinalFragment: false)
+                    let line = buffer[start..<newline]
+                    if line.count <= Self.maximumRecordBytes {
+                        consume(Data(line), into: &summary, isFinalFragment: false)
+                    } else if !isCompactedRecord(line) {
+                        summary.malformedLines += 1
+                    }
                 }
                 droppingOversizedLine = false
                 consumed = end + 1
@@ -783,23 +796,37 @@ actor CodexUsageReader {
         guard let payload = json["payload"] as? [String: Any] else { return }
         let type = json["type"] as? String
         let payloadType = payload["type"] as? String
-        if type == "session_meta" {
+        switch (type, payloadType) {
+        case ("session_meta", _):
             if let cwd = payload["cwd"] as? String { summary.project = cwd }
             if summary.sessionID == nil, let id = payload["id"] as? String, !id.isEmpty { summary.sessionID = id }
-        }
-        if type == "turn_context", let model = payload["model"] as? String, !model.isEmpty { summary.model = model }
-        if type == "event_msg", payloadType == "thread_settings_applied",
-           let settings = payload["thread_settings"] as? [String: Any],
-           let model = settings["model"] as? String, !model.isEmpty { summary.model = model }
-        guard let rawDate = json["timestamp"] as? String,
-              let date = timestampFormatter.date(from: rawDate) ?? wholeSecondFormatter.date(from: rawDate) else {
-            if type == "event_msg", payloadType == "token_count" { summary.malformedLines += 1 }
+            return
+        case ("turn_context", _):
+            if let model = payload["model"] as? String, !model.isEmpty { summary.model = model }
+            return
+        case ("event_msg", "thread_settings_applied"):
+            if let settings = payload["thread_settings"] as? [String: Any],
+               let model = settings["model"] as? String, !model.isEmpty { summary.model = model }
+            return
+        case ("response_item", "message"):
+            let role = payload["role"] as? String
+            guard role == "user" || (role == "assistant" && payload["phase"] as? String == "final_answer") else { return }
+        case ("event_msg", "token_count"), ("event_msg", "task_started"), ("event_msg", "task_complete"),
+             ("event_msg", "task_aborted"), ("event_msg", "turn_aborted"):
+            break
+        default:
             return
         }
-        let hour = calendar.dateInterval(of: .hour, for: date)?.start ?? date
-        if type == "event_msg", payloadType == "token_count" {
-            if let event = QuotaEvent(json: json, timestamp: date) {
-                if let window = [event.primaryRate, event.secondaryRate].compactMap({ $0 }).first(where: { $0.windowMinutes == 10_080 }) {
+        let isTokenCount = type == "event_msg" && payloadType == "token_count"
+        guard let rawDate = json["timestamp"] as? String,
+              let date = timestampFormatter.date(from: rawDate) ?? wholeSecondFormatter.date(from: rawDate) else {
+            if isTokenCount { summary.malformedLines += 1 }
+            return
+        }
+        if isTokenCount {
+            if let event = QuotaEvent(payload: payload, timestamp: date) {
+                let weeklyWindow = event.weeklyWindow
+                if let window = weeklyWindow {
                     summary.currentQuotaCycles[summary.model] = QuotaCycleKey(limitID: event.rateLimitID, resetsAt: window.resetsAt)
                 }
                 let preferred = isCanonicalQuota(event.rateLimitID)
@@ -807,7 +834,7 @@ actor CodexUsageReader {
                 if shouldReplaceRateEvent(current: summary.preferredRateEvent.map { ($0, isCanonicalQuota($0.rateLimitID)) }, candidate: event, candidateIsPreferred: preferred) {
                     summary.preferredRateEvent = event
                 }
-                if let window = [event.primaryRate, event.secondaryRate].compactMap({ $0 }).first(where: { $0.windowMinutes == 10_080 }) {
+                if let window = weeklyWindow {
                     let quotaKey = QuotaSampleKey(model: summary.model, limitID: event.rateLimitID, resetsAt: window.resetsAt, date: date)
                     if summary.quotaSamples[quotaKey].map({ $0.event.timestamp <= date }) ?? true {
                         summary.quotaSamples[quotaKey] = QuotaSample(event: event, model: summary.model)
@@ -815,10 +842,11 @@ actor CodexUsageReader {
                 }
                 if summary.latestQuotaEvent == nil || date >= summary.latestQuotaEvent!.timestamp { summary.latestQuotaEvent = event }
             }
-            guard let event = TokenEvent(json: json, timestamp: date) else {
+            guard let event = TokenEvent(payload: payload, timestamp: date) else {
                 if let info = payload["info"], !(info is NSNull) { summary.malformedLines += 1 }
                 return
             }
+            let hour = calendar.dateInterval(of: .hour, for: date)?.start ?? date
             let previous = summary.previousUsage
             // A lower cumulative total begins a new counter segment (e.g. reset).
             let delta = previous.map { event.total.total < $0.total ? event.total : event.total - $0 } ?? event.total
@@ -850,6 +878,7 @@ actor CodexUsageReader {
                 summary.buckets[key, default: UsageBucket()].cachedInput += delta.cachedInput
             }
             summary.previousHasCacheUsage = event.hasCacheUsage
+            return
         }
         if type == "response_item", payloadType == "message" {
             if payload["role"] as? String == "user" {
@@ -937,11 +966,14 @@ private struct QuotaEvent: Codable {
     let secondaryRate: RateWindow?
     let rateLimitID: String?
 
-    init?(json: [String: Any], timestamp: Date) {
-        guard json["type"] as? String == "event_msg",
-              let payload = json["payload"] as? [String: Any],
-              payload["type"] as? String == "token_count",
-              let limits = payload["rate_limits"] as? [String: Any] else { return nil }
+    var weeklyWindow: RateWindow? {
+        if primaryRate?.windowMinutes == 10_080 { return primaryRate }
+        if secondaryRate?.windowMinutes == 10_080 { return secondaryRate }
+        return nil
+    }
+
+    init?(payload: [String: Any], timestamp: Date) {
+        guard let limits = payload["rate_limits"] as? [String: Any] else { return nil }
         primaryRate = RateWindow(json: limits["primary"] as? [String: Any])
         secondaryRate = RateWindow(json: limits["secondary"] as? [String: Any])
         guard primaryRate != nil || secondaryRate != nil else { return nil }
@@ -959,11 +991,8 @@ private struct TokenEvent: Codable {
     let hasOutputUsage: Bool
     let isFirstUsage: Bool
 
-    init?(json: [String: Any], timestamp: Date) {
-        guard json["type"] as? String == "event_msg",
-              let payload = json["payload"] as? [String: Any],
-              payload["type"] as? String == "token_count",
-              let info = payload["info"] as? [String: Any],
+    init?(payload: [String: Any], timestamp: Date) {
+        guard let info = payload["info"] as? [String: Any],
               let usage = info["total_token_usage"] as? [String: Any],
               let total = usage["total_tokens"] as? NSNumber, total.doubleValue.isFinite,
               total.doubleValue >= 0 else { return nil }
