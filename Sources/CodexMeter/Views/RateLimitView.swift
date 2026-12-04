@@ -38,7 +38,9 @@ struct QuotaSampleView: View {
                     .help(sample.description)
                 if showsResetTime, let window, window.resetsAt > context.date,
                    sample.recordedRemaining != nil {
-                    Text("重置于 \(window.resetsAt.formatted(.dateTime.month().day().hour().minute()))")
+                    let resetTime = window.resetsAt.formatted(.dateTime.month().day().hour().minute())
+                    let weekday = window.resetsAt.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "zh_CN")))
+                    Text("重置于 \(resetTime) \(weekday)")
                         .font(.caption2).foregroundStyle(secondaryInk)
                         .help("额度采样记录的重置时间：\(window.resetsAt.formatted(date: .complete, time: .standard))")
                 }
