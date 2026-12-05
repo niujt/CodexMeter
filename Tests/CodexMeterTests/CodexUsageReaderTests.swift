@@ -80,6 +80,71 @@ struct CodexUsageReaderTests {
     }
 
     @Test
+    func estimatesProjectsUsingOnlyReliableModelDeltasInEachRange() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions/2026/07/27")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { TestFixtureDirectory.cleanup(root) }
+
+        let lines = [
+            #"{"type":"session_meta","payload":{"cwd":"/work/pricing"}}"#,
+            modelTokenEvent(model: "gpt-5.4", timestamp: "2026-07-25T01:00:00Z", input: 100, cachedInput: 20, output: 20, total: 120),
+            modelTokenEvent(model: "gpt-5.3-codex", timestamp: "2026-07-27T01:00:00Z", input: 200, cachedInput: 80, output: 50, total: 250),
+            modelTokenEvent(model: "custom", timestamp: "2026-07-27T02:00:00Z", input: 300, cachedInput: 100, output: 80, total: 380),
+            modelTokenEvent(model: "gpt-5.4", timestamp: "2026-07-27T03:00:00Z", input: 400, cachedInput: 120, output: 100, total: 500, includeCachedInput: false),
+            modelTokenEvent(model: "gpt-5.4", timestamp: "2026-07-27T04:00:00Z", input: 500, cachedInput: 150, output: 120, total: 620),
+            modelTokenEvent(model: "gpt-5.4", timestamp: "2026-07-27T05:00:00Z", input: 80, cachedInput: 20, output: 20, total: 100)
+        ]
+        try lines.joined(separator: "\n").write(
+            to: sessions.appendingPathComponent("rollout.jsonl"), atomically: true, encoding: .utf8
+        )
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let reader = CodexUsageReader(calendar: calendar)
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-07-27T12:00:00Z"))
+        let snapshot = try await reader.load(now: now, codexHome: root)
+        let today = try #require(snapshot.todayProjects.first)
+        let week = try #require(snapshot.allProjects.first)
+        let month = try #require(snapshot.monthProjects.first)
+
+        #expect(today.path == "/work/pricing")
+        #expect(today.tokens == 600)
+        #expect(today.modelTokens == ["gpt-5.4": 340, "gpt-5.3-codex": 130, "custom": 130])
+        #expect(today.apiCost.pricedTokens == 230)
+        #expect(today.apiCost.unknownPriceTokens == 130)
+        #expect(today.apiCost.missingBreakdownTokens == 240)
+        #expect(today.apiCost(for: "gpt-5.4").usd == Decimal(string: "0.000455"))
+        #expect(today.apiCost(for: "gpt-5.3-codex").usd == Decimal(string: "0.0005005"))
+        #expect(today.apiCost.usd == Decimal(string: "0.0009555"))
+        #expect(today.apiCost.cny(at: 7) == Decimal(string: "0.0066885"))
+        #expect(week.apiCost.pricedTokens == 350)
+        #expect(month.apiCost == week.apiCost)
+
+        let reused = try await reader.load(now: now, codexHome: root)
+        #expect(reused.todayProjects.first?.apiCost == today.apiCost)
+    }
+
+    @Test
+    func distinguishesLegacyTotalsAndUnknownModelVariantsFromZeroCost() {
+        let project = ProjectUsage(path: "/legacy", tokens: 100)
+        #expect(project.apiCost.missingBreakdownTokens == 100)
+        #expect(project.apiCost.cny(at: 7) == nil)
+
+        let usage = TokenUsage(input: 80, cachedInput: 20, output: 20, total: 100)
+        for model in ["gpt-5.3-codex-spark", "gpt-5.4-custom", "其他"] {
+            let cost = ProjectAPICost.estimate(model: model, tokens: 100, breakdown: usage)
+            #expect(cost.pricedTokens == 0)
+            #expect(cost.unknownPriceTokens == 100)
+        }
+
+        let reasoning = TokenUsage(input: 80, cachedInput: 20, output: 20, reasoningOutput: 12, total: 100)
+        let cost = ProjectAPICost.estimate(model: "gpt-5.4", tokens: 100, breakdown: reasoning)
+        #expect(cost.usd == Decimal(string: "0.000455"))
+        #expect(cost.cny(at: 0) == nil)
+    }
+
+    @Test
     func separatesMainAndSparkSevenDayQuota() async throws {
         let root = TestFixtureDirectory.root
             .appendingPathComponent(UUID().uuidString)

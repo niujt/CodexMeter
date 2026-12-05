@@ -233,6 +233,8 @@ private struct HealthMenuPopover: View {
     let store: UsageStore
     let permissionStore: PermissionStore
     var isVisible = true
+    private let openAI = APIBillingStore.shared
+    private let deepSeek = DeepSeekBalanceStore.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage("codexMeter.appearance") private var appearance = AppAppearance.system.rawValue
@@ -279,6 +281,9 @@ private struct HealthMenuPopover: View {
             }
             .font(.callout)
             .help("本机今日记录 · 非缓存输入 \(UsageFormatters.tokens(store.snapshot.today.uncachedInput)) · 缓存输入 \(UsageFormatters.tokens(store.snapshot.today.cachedInputPortion)) · 输出 \(UsageFormatters.tokens(store.snapshot.today.output))。缓存仍消耗 Token，已包含在输入和合计中。")
+
+            FlatDivider()
+            apiSummary
 
             if let report = store.snapshot.currentUsageComparison(), report.isSpike, let project = report.leadingProject {
                 Button {
@@ -334,9 +339,74 @@ private struct HealthMenuPopover: View {
         .frame(width: 320, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { permissionsExpanded = permissionStore.newCount > 0 }
+        .task(id: isVisible) {
+            guard isVisible else { return }
+            await refreshAPIs()
+        }
         .onChange(of: permissionStore.newCount) { _, count in
             if count > 0 { permissionsExpanded = true }
         }
+    }
+
+    private var apiSummary: some View {
+        let month = APIBillingSnapshot.monthStart(at: .now)
+        let billing = openAI.snapshot.flatMap { $0.periodStart == month ? $0 : nil }
+        let usage = billing?.usage.value
+        let tokens = usage.map { (Decimal($0.input) + Decimal($0.output)).formatted() + " Token" }
+        let costs = billing?.costs.value
+        let charges = costs.map { costs in
+            let amounts = costs.amounts.isEmpty ? ["usd": Decimal.zero] : costs.amounts
+            return amounts.sorted { $0.key < $1.key }.map {
+                $0.value.formatted(.currency(code: $0.key.uppercased()))
+            }.joined(separator: " / ")
+        }
+        let billingError = openAI.errorMessage ?? billing?.warnings.first
+        let balances = deepSeek.snapshot?.balances ?? []
+        let balanceText = balances.isEmpty ? nil : balances.map {
+            $0.total.formatted(.currency(code: $0.currency).precision(.fractionLength(2...8)))
+        }.joined(separator: " / ")
+        let availability = deepSeek.snapshot?.isAvailable == false ? "余额不足以调用 API" : nil
+
+        let openAIValues = [tokens, charges].compactMap { $0 }
+        return VStack(alignment: .leading, spacing: 6) {
+            apiRow("OpenAI 本月用量", value: openAIValues.isEmpty ? nil : openAIValues.joined(separator: " · "),
+                   configured: openAI.hasCredential, refreshing: openAI.isRefreshing,
+                   note: billingError, checkedAt: billing?.checkedAt,
+                   scope: "组织文本 Token 与账单费用，本月按 UTC 统计。")
+            apiRow("DeepSeek 可用余额", value: balanceText,
+                   configured: deepSeek.hasCredential, refreshing: deepSeek.isRefreshing,
+                   note: deepSeek.errorMessage ?? availability, checkedAt: deepSeek.snapshot?.checkedAt,
+                   scope: "当前账户余额，按币种分别展示。")
+        }
+    }
+
+    private func apiRow(_ title: String, value: String?, configured: Bool, refreshing: Bool,
+                        note: String?, checkedAt: Date?, scope: String) -> some View {
+        let placeholder = refreshing ? "查询中…" : note != nil ? "查询未完成" : configured ? "暂无数据" : "未配置"
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .foregroundStyle(DashboardPalette.popoverSecondaryInk)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
+            if value != nil, note != nil {
+                Image(systemName: "exclamationmark.circle")
+                    .accessibilityLabel("数据有提示")
+            }
+            Text(value ?? placeholder)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+        .accessibilityElement(children: .combine)
+        .help([scope, checkedAt.map { "查询于 \($0.formatted(date: .abbreviated, time: .shortened))" }, note]
+            .compactMap { $0 }.joined(separator: "\n"))
+    }
+
+    private func refreshAPIs(force: Bool = false) async {
+        async let billing: Void = openAI.refresh(force: force)
+        async let balance: Void = deepSeek.refresh(force: force)
+        _ = await (billing, balance)
     }
 
     @ViewBuilder private var controls: some View {
@@ -353,13 +423,19 @@ private struct HealthMenuPopover: View {
 
     private var controlButtons: some View {
         HStack(spacing: 4) {
-            Button { Task { await store.refresh(userInitiated: true) } } label: {
+            Button {
+                Task {
+                    async let local: Void = store.refresh(userInitiated: true)
+                    async let apis: Void = refreshAPIs(force: true)
+                    _ = await (local, apis)
+                }
+            } label: {
                 PopoverControlIcon(systemName: "arrow.clockwise")
             }
-            .disabled(store.isRefreshing)
+            .disabled(store.isRefreshing || openAI.isRefreshing || deepSeek.isRefreshing)
             .keyboardShortcut("r", modifiers: .command)
-            .help("刷新（⌘R）")
-            .accessibilityLabel("刷新本机记录")
+            .help("刷新本机记录及 API 数据（⌘R）")
+            .accessibilityLabel("刷新本机记录及 API 数据")
             Button { openSettings() } label: {
                 PopoverControlIcon(systemName: "gearshape")
             }

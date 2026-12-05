@@ -1,9 +1,10 @@
 import Foundation
+import CoreFoundation
 import CryptoKit
 
 actor CodexUsageReader {
     private static let cacheVersion = 6
-    private static let parserVersion = 2
+    private static let parserVersion = 3
     private static let maximumRecordBytes = 16 * 1024 * 1024
     private struct FileFingerprint: Equatable, Codable {
         let path: String
@@ -24,10 +25,9 @@ actor CodexUsageReader {
         let parserVersion: Int?
 
         var needsReparse: Bool {
-            // Old summaries can differ only when they had warnings or could hold an oversized record.
+            // Existing files can recover the billing breakdown on reparse.
+            // Deleted files retain their old totals and have no billing breakdown.
             parserVersion != CodexUsageReader.parserVersion
-                && ((fragmentSummary ?? summary).malformedLines > 0
-                    || fingerprint.size > CodexUsageReader.maximumRecordBytes)
         }
     }
     private struct AppendCheckpoint: Codable {
@@ -598,7 +598,7 @@ actor CodexUsageReader {
                                 if $0.lastActive != $1.lastActive { return $0.lastActive > $1.lastActive }
                                 return $0.id < $1.id
                             }
-                         })
+                         }, modelCostBreakdowns: project.modelCostBreakdowns)
         }
             .sorted {
                 if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
@@ -843,19 +843,22 @@ actor CodexUsageReader {
                 if summary.latestQuotaEvent == nil || date >= summary.latestQuotaEvent!.timestamp { summary.latestQuotaEvent = event }
             }
             guard let event = TokenEvent(payload: payload, timestamp: date) else {
-                if let info = payload["info"], !(info is NSNull) { summary.malformedLines += 1 }
+                if let info = payload["info"], !(info is NSNull) {
+                    summary.malformedLines += 1
+                    summary.previousHasCostBreakdown = false
+                }
                 return
             }
             let hour = calendar.dateInterval(of: .hour, for: date)?.start ?? date
             let previous = summary.previousUsage
             // A lower cumulative total begins a new counter segment (e.g. reset).
-            let delta = previous.map { event.total.total < $0.total ? event.total : event.total - $0 } ?? event.total
+            let reset = event.total.total < (previous?.total ?? 0)
+            let delta = previous.map { reset ? event.total : event.total - $0 } ?? event.total
             if let cycle = summary.currentQuotaCycles[summary.model], date < cycle.resetsAt {
                 let key = QuotaUsageKey(date: date, model: summary.model, cycle: cycle)
                 summary.quotaUsage[key, default: TokenUsage()] = summary.quotaUsage[key, default: TokenUsage()] + delta
             }
             if let pending = summary.pendingReply, date >= pending.startedAt {
-                let reset = event.total.total < (previous?.total ?? 0)
                 let reliableBaseline = previous != nil && summary.previousHasOutputUsage
                 let countersConsistent = reset || event.total.output >= (previous?.output ?? 0)
                 if event.hasOutputUsage, countersConsistent, reliableBaseline || event.isFirstUsage {
@@ -866,11 +869,22 @@ actor CodexUsageReader {
                     summary.pendingReply?.hasReliableUsage = false
                 }
             }
+            let key = UsageBucketKey(hour: hour, model: summary.model)
+            let reliableBaseline = previous.map {
+                reset || (summary.previousHasCostBreakdown == true
+                    && event.total.input >= $0.input
+                    && event.total.cachedInput >= $0.cachedInput
+                    && event.total.output >= $0.output)
+            } ?? true
+            if delta.total > 0, event.hasCostBreakdown == true, reliableBaseline, delta.isValidCostBreakdown {
+                let priced = summary.buckets[key]?.costBreakdown ?? TokenUsage()
+                summary.buckets[key, default: UsageBucket()].costBreakdown = priced + delta
+            }
+            summary.previousHasCostBreakdown = event.hasCostBreakdown
             summary.previousUsage = event.total
             summary.previousHasOutputUsage = event.hasOutputUsage
             if summary.latestEvent == nil || date >= summary.latestEvent!.timestamp { summary.latestEvent = event }
             summary.total = summary.total + delta
-            let key = UsageBucketKey(hour: hour, model: summary.model)
             summary.buckets[key, default: UsageBucket()].usage = summary.buckets[key, default: UsageBucket()].usage + delta
             summary.buckets[key, default: UsageBucket()].lastActive = date
             if event.hasCacheUsage, summary.previousHasCacheUsage || previous == nil || event.total.total < (previous?.total ?? 0) {
@@ -990,6 +1004,7 @@ private struct TokenEvent: Codable {
     let hasCacheUsage: Bool
     let hasOutputUsage: Bool
     let isFirstUsage: Bool
+    let hasCostBreakdown: Bool?
 
     init?(payload: [String: Any], timestamp: Date) {
         guard let info = payload["info"] as? [String: Any],
@@ -1005,6 +1020,10 @@ private struct TokenEvent: Codable {
             reasoningOutput: usage.int("reasoning_output_tokens"),
             total: usage.int("total_tokens")
         )
+        self.hasCostBreakdown = ["input_tokens", "cached_input_tokens", "output_tokens", "total_tokens"].allSatisfy {
+            guard let value = usage[$0] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return false }
+            return value.intValue >= 0 && value.compare(NSNumber(value: value.intValue)) == .orderedSame
+        } && self.total.isValidCostBreakdown
         self.hasCacheUsage = usage["input_tokens"] is NSNumber && usage["cached_input_tokens"] is NSNumber
         self.hasOutputUsage = usage["output_tokens"] is NSNumber && usage.int("output_tokens") >= 0
         let lastUsage = info["last_token_usage"] as? [String: Any]
@@ -1035,6 +1054,7 @@ private struct ProjectSessionRange {
     struct ModelTotal {
         var tokens: Int
         var lastActive: Date
+        var costBreakdown = TokenUsage()
     }
 
     var tokens = 0
@@ -1048,6 +1068,7 @@ private struct ProjectSessionRange {
         guard count > 0 else { return }
         var total = models[model, default: ModelTotal(tokens: 0, lastActive: bucket.lastActive)]
         total.tokens += count
+        total.costBreakdown = total.costBreakdown + (bucket.costBreakdown ?? TokenUsage())
         total.lastActive = max(total.lastActive, bucket.lastActive)
         models[model] = total
     }
@@ -1058,6 +1079,7 @@ private struct ProjectAccumulator {
     var sessions = 0
     var lastActive: Date?
     var modelSessions: [String: [String: ProjectModelSessionUsage]] = [:]
+    var modelCostBreakdowns: [String: TokenUsage] = [:]
 
     static let empty = Self()
 
@@ -1068,6 +1090,8 @@ private struct ProjectAccumulator {
         sessions += 1
         lastActive = max(lastActive ?? .distantPast, date)
         for (model, total) in range.models {
+            modelCostBreakdowns[model, default: TokenUsage()] =
+                modelCostBreakdowns[model, default: TokenUsage()] + total.costBreakdown
             var usage = modelSessions[model]?[session.id]
                 ?? ProjectModelSessionUsage(id: session.id, label: session.label, tokens: 0,
                                             lastActive: total.lastActive, status: status)
@@ -1111,6 +1135,7 @@ private struct UsageBucketKey: Hashable, Codable {
 
 private struct UsageBucket: Codable {
     var usage = TokenUsage()
+    var costBreakdown: TokenUsage?
     var cacheInput = 0
     var cachedInput = 0
     var turnSeconds = 0.0
@@ -1153,6 +1178,7 @@ private struct SessionSummary: Codable {
     var model = "其他"
     var previousUsage: TokenUsage?
     var previousHasCacheUsage = false
+    var previousHasCostBreakdown: Bool?
     var previousHasOutputUsage = false
     var latestEvent: TokenEvent?
     var latestQuotaEvent: QuotaEvent?

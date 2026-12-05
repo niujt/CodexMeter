@@ -45,6 +45,7 @@
 		73C75633894F5B3BE5397A9B /* DesktopWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 952959A3BCF91451169A380A /* DesktopWidgetView.swift */; };
 		7AE1469C2B21BA2C8B7CC90D /* AnalyticsDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5CFCBAD6DC3C71D1A3144DA /* AnalyticsDashboardView.swift */; };
 		7B9213CCE8549C58FC736BF7 /* UsageSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82670BF12FC78B0C163EDCA9 /* UsageSnapshot.swift */; };
+		EA3490A601D84905B83D309A /* ProjectAPICost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4793A86846C4116B5CB949A /* ProjectAPICost.swift */; };
 		876DB4D739225FCFA364468F /* CodexMeterWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A4562971271D7E88C6E8481A /* CodexMeterWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		9250A303AE0DDCDBCD82C40C /* UsageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31FA0DE0369933150A7BFC4 /* UsageStore.swift */; };
 		9FB8D66BD03290F0DA27B33B /* ProjectsUsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C96BC0E83BEADE3C8EB613F /* ProjectsUsageView.swift */; };
@@ -125,6 +126,7 @@
 		6F9D9FD6DAC4F96A86D1453D /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6F9D9FD6DAC4F96A86D1453E /* CodexHealth.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = CodexHealth.icon; sourceTree = "<group>"; };
 		82670BF12FC78B0C163EDCA9 /* UsageSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UsageSnapshot.swift; path = Models/UsageSnapshot.swift; sourceTree = "<group>"; };
+		D4793A86846C4116B5CB949A /* ProjectAPICost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProjectAPICost.swift; path = Models/ProjectAPICost.swift; sourceTree = "<group>"; };
 		88F62FBA68EF45CBCDA030EF /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Views/SettingsView.swift; sourceTree = "<group>"; };
 		952959A3BCF91451169A380A /* DesktopWidgetView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DesktopWidgetView.swift; path = Views/DesktopWidgetView.swift; sourceTree = "<group>"; };
 		9C084753CF7975D037DA942A /* Formatters.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Formatters.swift; path = Support/Formatters.swift; sourceTree = "<group>"; };
@@ -226,6 +228,7 @@
 				A1B961FB9311FE5B13659888 /* CodexMeterApp.swift */,
 				03CDAFA5A0D64A3BB44D0011 /* CodexPermissionEvent.swift */,
 				82670BF12FC78B0C163EDCA9 /* UsageSnapshot.swift */,
+				D4793A86846C4116B5CB949A /* ProjectAPICost.swift */,
 				03CDAFA5A0D64A3BB44D0013 /* PermissionHookInstaller.swift */,
 				03CDAFA5A0D64A3BB44D0014 /* PermissionAttentionService.swift */,
 				C0DECA000000000000000002 /* CodexDataContext.swift */,
@@ -403,6 +406,7 @@
 				67296E405A4D62D6131B9677 /* CodexMeterApp.swift in Sources */,
 				03CDAFA5A0D64A3BB44D0021 /* CodexPermissionEvent.swift in Sources */,
 				7B9213CCE8549C58FC736BF7 /* UsageSnapshot.swift in Sources */,
+				EA3490A601D84905B83D309A /* ProjectAPICost.swift in Sources */,
 				03CDAFA5A0D64A3BB44D0023 /* PermissionHookInstaller.swift in Sources */,
 				03CDAFA5A0D64A3BB44D0024 /* PermissionAttentionService.swift in Sources */,
 				C0DECA000000000000000001 /* CodexDataContext.swift in Sources */,

@@ -5,6 +5,7 @@ struct ProjectsUsageView: View {
     let store: UsageStore
     let pathStore: ProjectPathStore
     @Bindable var viewState: DashboardViewState
+    @AppStorage("projectCostCNYPerUSD") private var exchangeRate = ""
     @State private var selection: ProjectSelection?
     @FocusState private var searchFocused: Bool
 
@@ -25,6 +26,14 @@ struct ProjectsUsageView: View {
             .filter { !known.contains($0) }
             .map { ProjectUsage(path: $0, tokens: 0) }
         return discovered + followedOnly
+    }
+
+    private var yuanPerDollar: Decimal? {
+        let value = exchangeRate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.wholeMatch(of: /[0-9]{1,8}(\.[0-9]{1,8})?/) != nil,
+              let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
+              rate > 0 else { return nil }
+        return rate
     }
 
     var body: some View {
@@ -75,6 +84,25 @@ struct ProjectsUsageView: View {
                     .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("API 等价费用按标准短上下文文本单价估算，实际扣费以账单为准。")
+                    Link("OpenAI 价格（\(ProjectAPICost.pricingDate) 核对）", destination: ProjectAPICost.pricingURL)
+                }
+                HStack {
+                    Text("人民币折算 · 1 USD =")
+                    TextField("输入汇率", text: $exchangeRate)
+                        .frame(width: 90)
+                        .accessibilityLabel("每美元折合人民币汇率")
+                    Text("CNY")
+                    if !exchangeRate.isEmpty, yuanPerDollar == nil {
+                        Text("请输入正数，小数点用英文句点")
+                    }
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(DashboardPalette.secondaryInk)
+
             if projects.isEmpty {
                 ContentUnavailableView(
                     "暂未识别到项目路径",
@@ -94,6 +122,7 @@ struct ProjectsUsageView: View {
                     ForEach(visibleProjects, id: \.path) { project in
                         ProjectUsageRow(
                             project: project,
+                            yuanPerDollar: yuanPerDollar,
                             total: totalTokens,
                             showFullPath: viewState.showsFullProjectPaths,
                             isFollowed: followedPaths.contains(project.path),
@@ -114,6 +143,7 @@ struct ProjectsUsageView: View {
             if let model = selection.model {
                 ProjectModelSessionsSheet(
                     project: project,
+                    yuanPerDollar: yuanPerDollar,
                     model: model,
                     range: viewState.projectRange,
                     codexHome: store.context?.source.home
@@ -121,6 +151,7 @@ struct ProjectsUsageView: View {
             } else {
                 ProjectDetailSheet(
                     project: project,
+                    yuanPerDollar: yuanPerDollar,
                     range: viewState.projectRange,
                     records: viewState.projectRange.records(store.snapshot.recentRecords, projectPath: selection.path)
                 )
@@ -173,6 +204,7 @@ private struct ProjectSelection: Identifiable, Hashable {
 
 private struct ProjectUsageRow: View {
     let project: ProjectUsage
+    let yuanPerDollar: Decimal?
     let total: Int
     let showFullPath: Bool
     let isFollowed: Bool
@@ -194,6 +226,7 @@ private struct ProjectUsageRow: View {
 
     var body: some View {
         let modelShares = modelShares
+        let cost = project.apiCost
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 Button(action: showDetails) {
@@ -211,6 +244,10 @@ private struct ProjectUsageRow: View {
                         Spacer()
                         VStack(alignment: .trailing, spacing: 5) {
                             Text(UsageFormatters.tokens(project.tokens)).font(.headline).monospacedDigit()
+                            if project.tokens > 0 {
+                                Text(cost.summary(yuanPerDollar: yuanPerDollar))
+                                    .font(.caption.monospacedDigit())
+                            }
                             Text("\(project.sessions) 个会话" + (project.lastActive.map { " · \($0.formatted(.dateTime.month().day().hour().minute()))" } ?? ""))
                                 .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
@@ -222,7 +259,7 @@ private struct ProjectUsageRow: View {
                 .buttonStyle(.plain)
                 .help(project.path.isEmpty ? "查看未归属路径的用量记录" : "查看用量记录\n\(project.path)")
                 .accessibilityLabel("查看 \(project.name) 的用量记录")
-                .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话")
+                .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话，\(cost.summary(yuanPerDollar: yuanPerDollar))")
                 .accessibilityHint(Text(verbatim: project.path))
                 if isFollowed {
                     Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }
@@ -235,13 +272,14 @@ private struct ProjectUsageRow: View {
                     HStack(spacing: 6) {
                         ForEach(modelShares, id: \.key) { model, tokens in
                             let share = percentage(tokens)
+                            let estimate = project.apiCost(for: model).summary(yuanPerDollar: yuanPerDollar)
                             Button { showModel(model) } label: {
-                                Text("\(model) \(share)")
+                                Text("\(model) \(share) · \(estimate)")
                                     .font(.caption.monospacedDigit())
                             }
                             .help("查看 \(model) 的会话用量")
                             .accessibilityLabel("查看 \(model) 的会话用量")
-                            .accessibilityValue(share)
+                            .accessibilityValue("\(share) · \(estimate)")
                         }
                     }
                     .padding(2)
@@ -262,6 +300,7 @@ private struct ProjectUsageRow: View {
 
 private struct ProjectModelSessionsSheet: View {
     let project: ProjectUsage
+    let yuanPerDollar: Decimal?
     let model: String
     let range: ProjectRange
     let codexHome: URL?
@@ -287,6 +326,7 @@ private struct ProjectModelSessionsSheet: View {
                 Label("\(sessions.count) 个会话", systemImage: "bubble.left.and.bubble.right")
             }
             .font(.callout.weight(.medium))
+            ProjectCostDetail(cost: project.apiCost(for: model), yuanPerDollar: yuanPerDollar)
             FlatDivider()
             if sessions.isEmpty {
                 ContentUnavailableView("所选范围内暂无会话用量", systemImage: "clock.badge.questionmark")
@@ -345,6 +385,7 @@ private struct ProjectModelSessionsSheet: View {
 
 private struct ProjectDetailSheet: View {
     let project: ProjectUsage
+    let yuanPerDollar: Decimal?
     let range: ProjectRange
     let records: [UsageRecord]
     @Environment(\.dismiss) private var dismiss
@@ -363,6 +404,7 @@ private struct ProjectDetailSheet: View {
                 Label(UsageFormatters.tokens(project.tokens), systemImage: "number")
                 Label("\(project.sessions) 个会话", systemImage: "bubble.left.and.bubble.right")
             }.font(.callout.weight(.medium))
+            ProjectCostDetail(cost: project.apiCost, yuanPerDollar: yuanPerDollar)
             FlatDivider()
             VStack(alignment: .leading, spacing: 4) {
                 Text("最近用量记录").font(.headline)
@@ -388,5 +430,47 @@ private struct ProjectDetailSheet: View {
         }
         .padding(22)
         .frame(width: 600, height: 460)
+    }
+}
+
+private struct ProjectCostDetail: View {
+    let cost: ProjectAPICost
+    let yuanPerDollar: Decimal?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("API 等价费用 · \(cost.summary(yuanPerDollar: yuanPerDollar))")
+                .monospacedDigit()
+            if cost.unknownPriceTokens > 0 {
+                Text("缺少适用单价 · \(cost.unknownPriceTokens.formatted()) Token")
+            }
+            if cost.missingBreakdownTokens > 0 {
+                Text("缺少可靠用量明细 · \(cost.missingBreakdownTokens.formatted()) Token")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(DashboardPalette.secondaryInk)
+    }
+}
+
+private extension ProjectAPICost {
+    func summary(yuanPerDollar: Decimal?) -> String {
+        guard pricedTokens > 0 else {
+            return unpricedTokens > 0 ? "无法估算 · \(unpricedTokens.formatted()) Token 未计价" : "暂无可估算用量"
+        }
+        var amount = currency(usd, code: "USD")
+        if let yuanPerDollar, let converted = cny(at: yuanPerDollar) {
+            amount += " / " + currency(converted, code: "CNY")
+        }
+        if unpricedTokens > 0 {
+            return "部分估算 \(amount) · \(unpricedTokens.formatted()) Token 未计价"
+        }
+        return "估算 \(amount)"
+    }
+
+    private func currency(_ amount: Decimal, code: String) -> String {
+        let style = Decimal.FormatStyle.Currency(code: code).precision(.fractionLength(2...6))
+        let minimum = Decimal(1) / 1_000_000
+        return amount > 0 && amount < minimum ? "< " + minimum.formatted(style) : amount.formatted(style)
     }
 }

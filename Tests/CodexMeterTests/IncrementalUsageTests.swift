@@ -269,31 +269,37 @@ struct IncrementalUsageTests {
         #expect(grown == (try await reference(fixture: fixture, at: now)))
     }
 
-    @Test func reparsesOnlyOldSummariesWithWarnings() async throws {
+    @Test func reparsesLegacySummariesForCostBreakdown() async throws {
         let fixture = try fixture()
         let other = fixture.root.appendingPathComponent("other.jsonl")
         try write([token(-100, output: 100)], to: fixture.file, newline: true)
         try write([token(-50, output: 200)], to: other, newline: true)
         let first = try await reader(fixture).load(now: now, codexHome: fixture.root)
         let files = try #require(FileManager.default.enumerator(at: fixture.cache, includingPropertiesForKeys: nil))
-        var seededWarning = false
+        var seededLegacySummary = false
         for url in files.allObjects.compactMap({ $0 as? URL }) where url.pathExtension == "plist" {
             var plist = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
             guard var file = plist["file"] as? [String: Any] else { continue }
-            file["parserVersion"] = nil
             let fingerprint = try #require(file["fingerprint"] as? [String: Any])
             let path = try #require(fingerprint["path"] as? String)
-            if URL(fileURLWithPath: path).lastPathComponent == fixture.file.lastPathComponent {
-                var summary = try #require(file["summary"] as? [String: Any])
-                summary["malformedLines"] = 1
-                file["summary"] = summary
-                seededWarning = true
+            guard URL(fileURLWithPath: path).lastPathComponent == fixture.file.lastPathComponent else { continue }
+            file["parserVersion"] = 2
+            var summary = try #require(file["summary"] as? [String: Any])
+            summary["previousHasCostBreakdown"] = nil
+            var buckets = try #require(summary["buckets"] as? [Any])
+            for index in buckets.indices {
+                guard var bucket = buckets[index] as? [String: Any], bucket["usage"] != nil else { continue }
+                bucket["costBreakdown"] = nil
+                buckets[index] = bucket
             }
+            summary["buckets"] = buckets
+            file["summary"] = summary
+            seededLegacySummary = true
             plist["file"] = file
             try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
                 .write(to: url, options: .atomic)
         }
-        try #require(seededWarning)
+        try #require(seededLegacySummary)
 
         let restarted = reader(fixture)
         let recovered = try await restarted.load(now: now, codexHome: fixture.root)

@@ -11,6 +11,11 @@ struct TokenUsage: Sendable, Equatable, Codable {
     var cachedInputPortion: Int { min(max(0, input), max(0, cachedInput)) }
     var uncachedInput: Int { max(0, input) - cachedInputPortion }
 
+    var isValidCostBreakdown: Bool {
+        input >= 0 && cachedInput >= 0 && cachedInput <= input
+            && output >= 0 && output <= total && input == total - output
+    }
+
     static func + (lhs: Self, rhs: Self) -> Self {
         Self(
             input: lhs.input + rhs.input,
@@ -45,17 +50,32 @@ struct ProjectUsage: Sendable, Equatable {
     let sessions: Int
     let lastActive: Date?
     let modelTokens: [String: Int]
+    let modelCostBreakdowns: [String: TokenUsage]
     let modelSessions: [String: [ProjectModelSessionUsage]]
 
     init(path: String, tokens: Int, sessions: Int = 0, lastActive: Date? = nil,
-         modelSessions: [String: [ProjectModelSessionUsage]] = [:]) {
+         modelSessions: [String: [ProjectModelSessionUsage]] = [:],
+         modelCostBreakdowns: [String: TokenUsage] = [:]) {
         self.path = path
         self.name = path.isEmpty ? "未归属路径" : URL(fileURLWithPath: path).lastPathComponent
         self.tokens = tokens
         self.sessions = sessions
         self.lastActive = lastActive
+        self.modelCostBreakdowns = modelCostBreakdowns
         self.modelSessions = modelSessions
         self.modelTokens = modelSessions.mapValues { sessions in sessions.reduce(0) { $0 + $1.tokens } }
+    }
+
+    func apiCost(for model: String) -> ProjectAPICost {
+        ProjectAPICost.estimate(model: model, tokens: modelTokens[model, default: 0],
+                                breakdown: modelCostBreakdowns[model, default: TokenUsage()])
+    }
+
+    var apiCost: ProjectAPICost {
+        let unattributed = tokens - modelTokens.values.reduce(0, +)
+        return modelTokens.keys.reduce(ProjectAPICost(missingBreakdownTokens: unattributed)) {
+            $0 + apiCost(for: $1)
+        }
     }
 }
 
