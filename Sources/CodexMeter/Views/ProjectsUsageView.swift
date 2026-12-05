@@ -226,7 +226,9 @@ private struct ProjectUsageRow: View {
 
     var body: some View {
         let modelShares = modelShares
-        let cost = project.apiCost
+        let estimate = project.tokens > 0 ? project.apiCost.summary(yuanPerDollar: yuanPerDollar) : nil
+        let estimateTip = estimate.map { "API 等价费用 · \($0)" }
+        let detailTip = project.path.isEmpty ? "查看未归属路径的用量记录" : "查看用量记录\n\(project.path)"
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 Button(action: showDetails) {
@@ -244,10 +246,6 @@ private struct ProjectUsageRow: View {
                         Spacer()
                         VStack(alignment: .trailing, spacing: 5) {
                             Text(UsageFormatters.tokens(project.tokens)).font(.headline).monospacedDigit()
-                            if project.tokens > 0 {
-                                Text(cost.summary(yuanPerDollar: yuanPerDollar))
-                                    .font(.caption.monospacedDigit())
-                            }
                             Text("\(project.sessions) 个会话" + (project.lastActive.map { " · \($0.formatted(.dateTime.month().day().hour().minute()))" } ?? ""))
                                 .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
@@ -257,9 +255,10 @@ private struct ProjectUsageRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(project.path.isEmpty ? "查看未归属路径的用量记录" : "查看用量记录\n\(project.path)")
+                .help(estimateTip.map { "\($0)\n\(detailTip)" } ?? detailTip)
                 .accessibilityLabel("查看 \(project.name) 的用量记录")
-                .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话，\(cost.summary(yuanPerDollar: yuanPerDollar))")
+                .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话"
+                    + (estimateTip.map { "，\($0)" } ?? ""))
                 .accessibilityHint(Text(verbatim: project.path))
                 if isFollowed {
                     Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }
@@ -271,15 +270,16 @@ private struct ProjectUsageRow: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(modelShares, id: \.key) { model, tokens in
+                            let tokenCount = "\(UsageFormatters.tokens(tokens)) Token"
                             let share = percentage(tokens)
                             let estimate = project.apiCost(for: model).summary(yuanPerDollar: yuanPerDollar)
                             Button { showModel(model) } label: {
-                                Text("\(model) \(share) · \(estimate)")
+                                Text("\(model) · \(tokenCount)")
                                     .font(.caption.monospacedDigit())
                             }
-                            .help("查看 \(model) 的会话用量")
+                            .help("占项目 Token 的 \(share)\nAPI 等价费用 · \(estimate)")
                             .accessibilityLabel("查看 \(model) 的会话用量")
-                            .accessibilityValue("\(share) · \(estimate)")
+                            .accessibilityValue("\(tokenCount)，占项目 Token 的 \(share)，API 等价费用 · \(estimate)")
                         }
                     }
                     .padding(2)
