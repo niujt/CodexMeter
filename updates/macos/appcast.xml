@@ -3,6 +3,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Codex Health 1.0.38</title>
+      <sparkle:version>48</sparkle:version>
+      <sparkle:shortVersionString>1.0.38</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 05 Dec 2026 08:49:09 +0000</pubDate>
+      <description>- 「项目与用量」新增项目及模型的 API 等价费用估算，分别计算非缓存输入、缓存输入和输出。显示美元，填写汇率后可同时查看人民币。
+- 未知模型或缺少可靠明细的 Token 标记为未计价，估算与官方账单分别展示。
+- 菜单栏弹窗新增 OpenAI 本月文本 Token 和账单费用，以及 DeepSeek 当前可用余额。顶部刷新按钮可更新两家的数据。</description>
+      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.38/CodexMeter-1.0.38-macos.dmg" length="11553212" type="application/octet-stream" sparkle:edSignature="x19OCrnU42pXMiTnPYTnMbP/MoLahoFlqbLxc6ubOIr2Aw4rn6UEILyuMFtHbOz2px293Yr8QnoArejV9LWwDg=="></enclosure>
+    </item>
+    <item>
       <title>Codex Health 1.0.37</title>
       <sparkle:version>47</sparkle:version>
       <sparkle:shortVersionString>1.0.37</sparkle:shortVersionString>
@@ -11,24 +22,12 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
       <description>- macOS 额度卡片在重置日期和时间后显示星期，例如「重置于 12月10日 15:40 周四」。</description>
       <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.37/CodexMeter-1.0.37-macos.dmg" length="11459893" type="application/octet-stream" sparkle:edSignature="muUKnFDV4FPVEovtel24Va32YI+6W5rQwSHUfzRVhlQp8AZDqmC/IvsWlyTSkzx0siBi2dvpeLykt4kDBYRzCg=="></enclosure>
     </item>
-    <item>
-      <title>Codex Health 1.0.36</title>
-      <sparkle:version>46</sparkle:version>
-      <sparkle:shortVersionString>1.0.36</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
-      <pubDate>Tue, 01 Dec 2026 14:44:47 +0000</pubDate>
-      <description>- 项目页支持按名称或完整路径搜索。历史用量改进项目和模型筛选，趋势图减少重复计算并优化空状态。
-- 优化本机会话解析、增量缓存与额度计算，修复读取中断后重试、超长记录边界与短周期额度更新。
-- 午夜后打开界面会更新今日 Token 统计。系统时钟回拨后，账户额度查询会恢复。
-- 系统 Widget 改善本地数据过期提示、时间线调度和 VoiceOver 额度朗读。</description>
-      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.36/CodexMeter-1.0.36-macos.dmg" length="11458978" type="application/octet-stream" sparkle:edSignature="BrAUXfqWbCTdpg4CiZ+LJVXcA2jUqJ/r800rrTYm0RIVh6cF+Q3GfTOapP83GV8l5jH9YqJUHxnl8Iv6ExySAg=="></enclosure>
-    </item>
     <title>Codex Health macOS</title>
     <link>https://github.com/niujt/CodexMeter</link>
     <description>Codex Health signed macOS updates.</description>
     <language>zh-cn</language>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: WvqoGeW0NucUzI46KBUAIou/R/l3fOQi+CXSjJATIUzI5HxvMD3+TAoWii+JWTx4x4U2tFFECEAPviCLkcpnBg==
-length: 2458
+edSignature: pCZ9w+Zj16YLMJ9DG7/LIK/DNNlypUig4LGwb1IZpZiGbEoi1hG31APa/c6m7swqGXemmw5MnGjcYw4BW3X0BQ==
+length: 2418
 -->
