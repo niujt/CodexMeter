@@ -13,6 +13,27 @@ struct TaskMonitorTests {
         return try #require(TaskMonitorReader.parse(id: "rollout", header: header, tail: Data(lines.joined(separator: "\n").utf8)))
     }
 
+    @Test func findsResumedChatInOldFolderWithLargeToolOutput() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent("task-monitor-" + UUID().uuidString)
+        let oldFolder = root.appendingPathComponent("sessions/2026/12/08")
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        defer { TestFixtureDirectory.cleanup(root) }
+        let url = oldFolder.appendingPathComponent("rollout-synthetic.jsonl")
+        let records = [
+            #"{"type":"session_meta","payload":{"id":"old-chat","cwd":"/work/project"}}"#,
+            #"{"timestamp":"2026-12-10T11:30:17.789Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-10T11:30:18Z","type":"response_item","payload":{"type":"custom_tool_call_output","output":""#
+                + String(repeating: "x", count: 4 * 1024 * 1024) + "\"}}",
+            #"{"timestamp":"2026-12-10T11:30:19Z","type":"event_msg","payload":{"type":"token_count"}}"#
+        ]
+        try Data(records.joined(separator: "\n").utf8).write(to: url)
+        let tasks = try await TaskMonitorReader().read(source: CodexDataSource(root: root))
+        #expect(tasks.count == 1)
+        #expect(tasks.first?.id == "old-chat")
+        #expect(tasks.first?.phase == .running)
+        #expect(tasks.first?.lastActivity == ISO8601DateFormatter().date(from: "2026-12-10T11:30:19Z"))
+    }
+
     @Test func inputWaitOnlyEndsForMatchingCall() throws {
         let events = [
             ("event_msg", #"{"type":"task_started"}"#),

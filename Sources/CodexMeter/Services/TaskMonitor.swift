@@ -41,41 +41,43 @@ actor TaskMonitorReader {
 
     func read(source: CodexDataSource, now: Date = .now) throws -> [MonitoredTask] {
         let root = source.home?.appendingPathComponent("sessions", isDirectory: true) ?? source.root
-        let calendar = Calendar.current
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
-        var folders = [root] + [0, -1].compactMap { offset -> URL? in
-            guard let date = calendar.date(byAdding: .day, value: offset, to: now) else { return nil }
-            let parts = calendar.dateComponents([.year, .month, .day], from: date)
-            guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
-            var folder = root
-            for component in [String(format: "%04d", year), String(format: "%02d", month), String(format: "%02d", day)] {
-                folder.appendPathComponent(component)
-                let values = try? folder.resourceValues(forKeys: keys)
-                guard values?.isDirectory == true, values?.isSymbolicLink == false else { return nil }
-            }
-            return folder
-        }
-        if let values = try? root.resourceValues(forKeys: keys), values.isSymbolicLink == true {
-            folders = []
-        }
+        let rootValues = try root.resourceValues(forKeys: keys)
+        guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { return [] }
+
+        // Rollouts stay in their creation-day folder when an old chat resumes.
+        // Inspect file metadata throughout the sessions tree, then open only recent rollouts.
         var nextCache: [URL: CachedTask] = [:]
-        for folder in folders {
-            for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-            where url.pathExtension == "jsonl" && url.lastPathComponent.hasPrefix("rollout-") {
+        var folders = [root]
+        while let folder = folders.popLast() {
+            try Task.checkCancellation()
+            for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) {
                 try Task.checkCancellation()
                 let values = try url.resourceValues(forKeys: keys)
-                guard values.isRegularFile == true, values.isSymbolicLink == false,
-                      let modified = values.contentModificationDate, let size = values.fileSize,
+                guard values.isSymbolicLink == false else { continue }
+                if values.isDirectory == true {
+                    if !["archived_sessions", ".git"].contains(url.lastPathComponent) { folders.append(url) }
+                    continue
+                }
+                guard values.isRegularFile == true, url.pathExtension == "jsonl",
+                      url.lastPathComponent.hasPrefix("rollout-"), let modified = values.contentModificationDate, let size = values.fileSize,
                       now.timeIntervalSince(modified) <= 172_800 else { continue }
                 if let cached = cache[url], cached.modified == modified, cached.size == size {
                     nextCache[url] = cached
                 } else if let handle = try? FileHandle(forReadingFrom: url) {
                     defer { try? handle.close() }
                     let header = try handle.read(upToCount: 64 * 1024) ?? Data()
-                    let offset = max(0, size - 512 * 1024)
-                    try handle.seek(toOffset: UInt64(offset))
-                    let tail = try handle.read(upToCount: 512 * 1024) ?? Data()
-                    let task = Self.parse(id: url.lastPathComponent, header: header, tail: tail, truncated: offset > 0)
+                    var window = min(size, 512 * 1024)
+                    var task: MonitoredTask?
+                    while window > 0 {
+                        try Task.checkCancellation()
+                        let offset = size - window
+                        try handle.seek(toOffset: UInt64(offset))
+                        let tail = try handle.read(upToCount: window) ?? Data()
+                        task = Self.parse(id: url.lastPathComponent, header: header, tail: tail, truncated: offset > 0)
+                        if task != nil || offset == 0 { break }
+                        window += min(window, offset)
+                    }
                     nextCache[url] = CachedTask(modified: modified, size: size, task: task)
                 }
             }
@@ -121,6 +123,7 @@ actor TaskMonitorReader {
                 if let turnID, let ending = payload["turn_id"] as? String, ending != turnID { continue }
                 let phase: MonitoredTask.Phase = fatalError ? .failed : (event.1 == "task_complete" ? .completed : .stopped)
                 if task == nil {
+                    guard !truncated else { continue }
                     task = MonitoredTask(id: metadata?["id"] as? String ?? id, project: project, phase: phase, lastActivity: date)
                 }
                 task?.phase = phase
