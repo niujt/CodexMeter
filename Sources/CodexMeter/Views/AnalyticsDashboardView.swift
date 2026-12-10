@@ -39,6 +39,11 @@ struct AnalyticsDashboardView: View {
             viewState.synchronizeHistoryContext(contextID)
         }
         .onChange(of: store.context?.id) { _, _ in comparison.request = nil }
+        .onChange(of: TaskMonitorNavigation.shared.requested, initial: true) { _, requested in
+            guard requested else { return }
+            selectedSection = "任务监控"
+            TaskMonitorNavigation.shared.requested = false
+        }
         .onDisappear { comparison.request = nil }
         .sheet(item: $comparison.request) { request in
             if request.contextID == store.context?.id {
@@ -115,6 +120,10 @@ struct AnalyticsDashboardView: View {
             )
             .padding(28)
             .frame(maxWidth: 1_100, alignment: .leading)
+        case "任务监控":
+            TaskMonitorView(store: store)
+                .padding(28)
+                .frame(maxWidth: 1_100, alignment: .leading)
         case "项目与用量":
             ProjectsUsageView(store: store, pathStore: projectPathStore, viewState: viewState)
         case "使用趋势":

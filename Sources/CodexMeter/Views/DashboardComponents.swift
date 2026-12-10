@@ -143,6 +143,7 @@ struct DashboardSidebar: View {
     @Binding var selection: String?
     private let items: [(String, String)] = [
         ("健康报告", "house"),
+        ("任务监控", "list.bullet.rectangle"),
         ("使用趋势", "chart.xyaxis.line"),
         ("模型与效率", "cpu"),
         ("项目与用量", "folder"),

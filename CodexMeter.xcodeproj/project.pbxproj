@@ -56,6 +56,8 @@
 		B8507C2D8C2B1DADBFC0A850 /* CodexHealth.icon in Resources */ = {isa = PBXBuildFile; fileRef = 6F9D9FD6DAC4F96A86D1453E /* CodexHealth.icon */; };
 		BA8B85969E48E3F6C6CB0D86 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1B6BB423F7D3A2569A4F3256 /* Cocoa.framework */; };
 		CAEA2FCFB2E53DE2B5CE22C9 /* UsagePopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEBA2DCB237A29B20A1D0088 /* UsagePopoverView.swift */; };
+		ACF1F93799F046A891BDA215 /* TaskMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15B1602FB134DC7AE861552 /* TaskMonitor.swift */; };
+		BC68136D93204A4DB2635D89 /* TaskMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8EC4DCBD40C4431A7C927E2 /* TaskMonitorView.swift */; };
 		D632DE1472DD6235CCFA0A74 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C084753CF7975D037DA942A /* Formatters.swift */; };
 		DEDDFB8DD0A18B8D1E247911 /* RateHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEF9EFECE2A6BFEDBC8EE9C6 /* RateHistory.swift */; };
 		FEBADF776B5F64FA07883229 /* ProjectPathStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC09705AD2F25F5FDFFF7056 /* ProjectPathStore.swift */; };
@@ -142,6 +144,8 @@
 		F5CFCBAD6DC3C71D1A3144DA /* AnalyticsDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AnalyticsDashboardView.swift; path = Views/AnalyticsDashboardView.swift; sourceTree = "<group>"; };
 		F8060034B7326B85098D331C /* WidgetInfo.plist */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = text.plist.xml; path = WidgetInfo.plist; sourceTree = "<group>"; };
 		FEBA2DCB237A29B20A1D0088 /* UsagePopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UsagePopoverView.swift; path = Views/UsagePopoverView.swift; sourceTree = "<group>"; };
+		F15B1602FB134DC7AE861552 /* TaskMonitor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TaskMonitor.swift; path = Services/TaskMonitor.swift; sourceTree = "<group>"; };
+		E8EC4DCBD40C4431A7C927E2 /* TaskMonitorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TaskMonitorView.swift; path = Views/TaskMonitorView.swift; sourceTree = "<group>"; };
 		9C0DE000000000000000000A /* ResetHistoryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetHistoryClient.swift; path = Services/ResetHistoryClient.swift; sourceTree = "<group>"; };
 		9C0DE000000000000000000B /* ResetHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetHistoryView.swift; path = Views/ResetHistoryView.swift; sourceTree = "<group>"; };
 		9C0DE000000000000000000C /* ResetHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetHistoryStore.swift; path = Stores/ResetHistoryStore.swift; sourceTree = "<group>"; };
@@ -279,6 +283,8 @@
 				C0DECF000000000000000012 /* AppUpdateSection.swift */,
 				88F62FBA68EF45CBCDA030EF /* SettingsView.swift */,
 				FEBA2DCB237A29B20A1D0088 /* UsagePopoverView.swift */,
+				F15B1602FB134DC7AE861552 /* TaskMonitor.swift */,
+				E8EC4DCBD40C4431A7C927E2 /* TaskMonitorView.swift */,
 				03CDAFA5A0D64A3BB44D0015 /* PermissionAttentionView.swift */,
 			);
 			name = CodexMeter;
@@ -457,6 +463,8 @@
 				C0DECF000000000000000002 /* AppUpdateSection.swift in Sources */,
 				4802D9AD7D21F45991157B54 /* SettingsView.swift in Sources */,
 				CAEA2FCFB2E53DE2B5CE22C9 /* UsagePopoverView.swift in Sources */,
+				ACF1F93799F046A891BDA215 /* TaskMonitor.swift in Sources */,
+				BC68136D93204A4DB2635D89 /* TaskMonitorView.swift in Sources */,
 				03CDAFA5A0D64A3BB44D0025 /* PermissionAttentionView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

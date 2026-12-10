@@ -250,6 +250,12 @@ private struct HealthMenuPopover: View {
                 controls
             }
 
+            TaskMonitorView(store: store, compact: true, isVisible: isVisible) {
+                TaskMonitorNavigation.shared.requested = true
+                openDashboard()
+            }
+            FlatDivider()
+
             QuotaSampleView(
                 title: "7 天剩余额度", window: store.snapshot.sevenDayRate,
                 sampledAt: store.snapshot.mainRateSampledAt, numberSize: 32,
