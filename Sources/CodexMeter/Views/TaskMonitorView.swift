@@ -42,6 +42,10 @@ struct TaskMonitorView: View {
                     .foregroundStyle(warnings > 0 ? Color.orange : Color.secondary)
                 ForEach(compact ? Array(current.prefix(2)) : current) { task in
                     HStack(spacing: 8) {
+                        Circle()
+                            .fill(statusColor(for: task, at: now))
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
                         Text(task.project).lineLimit(1)
                             .help(task.id)
                         Spacer(minLength: 4)
@@ -81,4 +85,15 @@ struct TaskMonitorView: View {
             }
         }
     }
+
+    private func statusColor(for task: MonitoredTask, at now: Date) -> Color {
+        if task.repeatedError || task.stalled(at: now) { return .red }
+        switch task.phase {
+        case .running, .tool: return .green
+        case .waiting: return .yellow
+        case .failed: return .red
+        case .completed, .stopped: return .gray
+        }
+    }
+
 }
