@@ -3,6 +3,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Codex Health 1.0.41</title>
+      <sparkle:version>51</sparkle:version>
+      <sparkle:shortVersionString>1.0.41</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 10 Dec 2026 11:36:22 +0000</pubDate>
+      <description>- 修复旧聊天恢复执行后可能未出现在任务监控的问题。
+- 修复长工具输出把本轮开始事件挤出读取范围时漏识别任务的问题。
+- 任务列表新增状态灯。绿色表示执行中，红色表示失败或异常，黄色表示等待输入，灰色表示已完成或已中止。</description>
+      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.41/CodexMeter-1.0.41-macos.dmg" length="11652010" type="application/octet-stream" sparkle:edSignature="+hFNf3emP287UwtfL/3YiPMWyXnN4MXk7Zt67KLkFrGM1DS00vQ3ZsJzLrvoDiavPUHAQpHFPF2XIiHgDIr4BA=="></enclosure>
+    </item>
+    <item>
       <title>Codex Health 1.0.40</title>
       <sparkle:version>50</sparkle:version>
       <sparkle:shortVersionString>1.0.40</sparkle:shortVersionString>
@@ -12,21 +23,12 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - 任务监控每 5 秒刷新，列出近期会话的执行阶段和最近活动，并提示疑似卡住与同类重复报错。</description>
       <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.40/CodexMeter-1.0.40-macos.dmg" length="11653230" type="application/octet-stream" sparkle:edSignature="/SdAu9qPdarp+y4XGaIZoiX5qz5zoTXh9zMwPeFFBz21OzZP+Ao6m+lzK56aon6YoWzUqYrLdWm6WXEe6ngiAw=="></enclosure>
     </item>
-    <item>
-      <title>Codex Health 1.0.39</title>
-      <sparkle:version>49</sparkle:version>
-      <sparkle:shortVersionString>1.0.39</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
-      <pubDate>Sat, 05 Dec 2026 14:00:31 +0000</pubDate>
-      <description>- 精简「项目与用量」列表。项目和模型直接显示 Token，用鼠标悬停可查看 API 等价费用、未计价用量和模型占比。点击仍可查看完整明细。</description>
-      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.39/CodexMeter-1.0.39-macos.dmg" length="11555212" type="application/octet-stream" sparkle:edSignature="lc9L3Gka6PCZ/yDNOsqPHzbgHIGdyVpts6toxcVC1vxXefbxujWHGu3eWm//AOe7ltRtCh+qqkJr5aavtjj2Cw=="></enclosure>
-    </item>
     <title>Codex Health macOS</title>
     <link>https://github.com/niujt/CodexMeter</link>
     <description>Codex Health signed macOS updates.</description>
     <language>zh-cn</language>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: qNzvhHloFsw08TNuCKT2XcC69qXlW81Id547qF/X2FAcOC/7eaxUOO0zHEnQKYv7BNepe39jZjodfrRwgp48CQ==
-length: 2278
+edSignature: EaKvwl5RRSj9KIUqXie0lBoczkBYm+3fm5xIYCP7jqhx+t+JV36/87jw/BzfOkA0g0/5hR/qR+701CU7MK0EDg==
+length: 2411
 -->
