@@ -3,6 +3,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Codex Health 1.0.42</title>
+      <sparkle:version>52</sparkle:version>
+      <sparkle:shortVersionString>1.0.42</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
+      <pubDate>Fri, 11 Dec 2026 03:41:39 +0000</pubDate>
+      <description>- 优化任务监控刷新，减少历史会话较多时的重复扫描。
+- 任务日志按块和增量读取，降低长工具输出时的内存占用，保留旧会话恢复及状态识别。</description>
+      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.42/CodexMeter-1.0.42-macos.dmg" length="11726990" type="application/octet-stream" sparkle:edSignature="QAC4OllqgjAHtSpuswcwPXWrG2HPtbCU0tfMI3812bZhsrE8S9nZ6UMQTFD/W1wsokEPhVIoBXMvmQ1gVL/iAg=="></enclosure>
+    </item>
+    <item>
       <title>Codex Health 1.0.41</title>
       <sparkle:version>51</sparkle:version>
       <sparkle:shortVersionString>1.0.41</sparkle:shortVersionString>
@@ -13,22 +23,12 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - 任务列表新增状态灯。绿色表示执行中，红色表示失败或异常，黄色表示等待输入，灰色表示已完成或已中止。</description>
       <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.41/CodexMeter-1.0.41-macos.dmg" length="11652010" type="application/octet-stream" sparkle:edSignature="+hFNf3emP287UwtfL/3YiPMWyXnN4MXk7Zt67KLkFrGM1DS00vQ3ZsJzLrvoDiavPUHAQpHFPF2XIiHgDIr4BA=="></enclosure>
     </item>
-    <item>
-      <title>Codex Health 1.0.40</title>
-      <sparkle:version>50</sparkle:version>
-      <sparkle:shortVersionString>1.0.40</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 10 Dec 2026 11:24:21 +0000</pubDate>
-      <description>- 菜单栏下拉菜单新增 Codex 任务摘要，可跳转到 Dashboard 的任务监控页。
-- 任务监控每 5 秒刷新，列出近期会话的执行阶段和最近活动，并提示疑似卡住与同类重复报错。</description>
-      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.40/CodexMeter-1.0.40-macos.dmg" length="11653230" type="application/octet-stream" sparkle:edSignature="/SdAu9qPdarp+y4XGaIZoiX5qz5zoTXh9zMwPeFFBz21OzZP+Ao6m+lzK56aon6YoWzUqYrLdWm6WXEe6ngiAw=="></enclosure>
-    </item>
     <title>Codex Health macOS</title>
     <link>https://github.com/niujt/CodexMeter</link>
     <description>Codex Health signed macOS updates.</description>
     <language>zh-cn</language>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: EaKvwl5RRSj9KIUqXie0lBoczkBYm+3fm5xIYCP7jqhx+t+JV36/87jw/BzfOkA0g0/5hR/qR+701CU7MK0EDg==
-length: 2411
+edSignature: A6Mf/YBe8D8steAMgyUysnAr6xYU7WgkK9VhlypTTM+NjToEczFhN/gxl5+3DsT4tzwhflcapspVd8ROrVcZAw==
+length: 2381
 -->
