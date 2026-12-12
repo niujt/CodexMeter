@@ -3,6 +3,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Codex Health 1.0.43</title>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>1.0.43</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 12 Dec 2026 03:22:03 +0000</pubDate>
+      <description>- 支持为 OpenAI、DeepSeek 和 Grok（xAI）分别绑定多个账户。原有 OpenAI 和 DeepSeek 密钥可继续使用。
+- 健康报告和 API 详情展示全部绑定。菜单栏按服务商显示最近查看、手动刷新或绑定的账户，自动刷新不切换账户。
+- 新增 Grok 团队预付余额查询，需填写 Team ID 和 Management Key。该接口已用模拟响应验证，尚未使用真实账户联调。</description>
+      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.43/CodexMeter-1.0.43-macos.dmg" length="12028453" type="application/octet-stream" sparkle:edSignature="oSguOQTwuN/gC46Ic0D8XnTB21yyeppCWM6BaKarXDDbfgJuk9znxvQVPrh7wPQCGtsSeUT4CHWN+we8c5u1Dg=="></enclosure>
+    </item>
+    <item>
       <title>Codex Health 1.0.42</title>
       <sparkle:version>52</sparkle:version>
       <sparkle:shortVersionString>1.0.42</sparkle:shortVersionString>
@@ -12,23 +23,12 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - 任务日志按块和增量读取，降低长工具输出时的内存占用，保留旧会话恢复及状态识别。</description>
       <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.42/CodexMeter-1.0.42-macos.dmg" length="11726990" type="application/octet-stream" sparkle:edSignature="QAC4OllqgjAHtSpuswcwPXWrG2HPtbCU0tfMI3812bZhsrE8S9nZ6UMQTFD/W1wsokEPhVIoBXMvmQ1gVL/iAg=="></enclosure>
     </item>
-    <item>
-      <title>Codex Health 1.0.41</title>
-      <sparkle:version>51</sparkle:version>
-      <sparkle:shortVersionString>1.0.41</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 10 Dec 2026 11:36:22 +0000</pubDate>
-      <description>- 修复旧聊天恢复执行后可能未出现在任务监控的问题。
-- 修复长工具输出把本轮开始事件挤出读取范围时漏识别任务的问题。
-- 任务列表新增状态灯。绿色表示执行中，红色表示失败或异常，黄色表示等待输入，灰色表示已完成或已中止。</description>
-      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.41/CodexMeter-1.0.41-macos.dmg" length="11652010" type="application/octet-stream" sparkle:edSignature="+hFNf3emP287UwtfL/3YiPMWyXnN4MXk7Zt67KLkFrGM1DS00vQ3ZsJzLrvoDiavPUHAQpHFPF2XIiHgDIr4BA=="></enclosure>
-    </item>
     <title>Codex Health macOS</title>
     <link>https://github.com/niujt/CodexMeter</link>
     <description>Codex Health signed macOS updates.</description>
     <language>zh-cn</language>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: A6Mf/YBe8D8steAMgyUysnAr6xYU7WgkK9VhlypTTM+NjToEczFhN/gxl5+3DsT4tzwhflcapspVd8ROrVcZAw==
-length: 2381
+edSignature: OD9qk11DjKsHbwXTE41gB2+gWfxJ2AKAmfomVLrU76IkrKf/VBpX4+5qPPNUuHAzzznSfUtdGkRks+agSoK6Dw==
+length: 2494
 -->
