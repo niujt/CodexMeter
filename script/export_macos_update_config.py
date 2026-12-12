@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run in trusted CI: reuse a secret without writing/exporting any private material."""
+"""Run locally or in trusted CI: reuse a secret without writing/exporting any private material."""
 import argparse
 import base64
 import binascii
@@ -41,7 +41,9 @@ def retain_latest_updates(feed, limit=2):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--public-key-tool', required=True)
+    keys = parser.add_mutually_exclusive_group(required=True)
+    keys.add_argument('--public-key-tool')
+    keys.add_argument('--keychain-account')
     parser.add_argument('--sign-tool', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--package', type=Path)
@@ -66,19 +68,26 @@ def main():
         if package_digest != args.expected_sha256:
             raise SystemExit('Release package SHA-256 mismatch.')
     encoded = os.environ.pop('SPARKLE_PRIVATE_KEY', '').strip()
-    try:
-        secret = base64.b64decode(encoded, validate=True)
-    except (ValueError, binascii.Error):
-        raise SystemExit('SPARKLE_PRIVATE_KEY is not a Sparkle exported key.')
-    if len(secret) not in (32, 96) or not any(secret):
-        raise SystemExit('SPARKLE_PRIVATE_KEY must be a 32-byte seed or a 96-byte legacy Sparkle export.')
-    # Child processes receive the key only on stdin, never through argv, environment or disk.
     child_env = dict(os.environ)
-    key_input = (encoded + '\n').encode('ascii')
-    public = subprocess.run([args.public_key_tool], input=key_input, env=child_env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if args.keychain_account:
+        key_input = None
+        key_args = ['--account', args.keychain_account]
+        lookup = Path(args.sign_tool).with_name('generate_keys')
+        public = subprocess.run([str(lookup), *key_args, '-p'], env=child_env, capture_output=True)
+    else:
+        key_args = ['--ed-key-file', '-']
+        try:
+            secret = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise SystemExit('SPARKLE_PRIVATE_KEY is not a Sparkle exported key.')
+        if len(secret) not in (32, 96) or not any(secret):
+            raise SystemExit('SPARKLE_PRIVATE_KEY must be a 32-byte seed or a 96-byte legacy Sparkle export.')
+        # Child processes receive the key only on stdin, never through argv, environment or disk.
+        key_input = (encoded + '\n').encode('ascii')
+        public = subprocess.run([args.public_key_tool], input=key_input, env=child_env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if public.returncode:
-        raise SystemExit('The public key could not be derived from the existing Secret.')
+        raise SystemExit('The public key could not be derived from the configured signing key.')
     public_key = public.stdout.decode('ascii').strip()
     try:
         decoded_public = base64.b64decode(public_key, validate=True)
@@ -106,7 +115,7 @@ def main():
                     '    <description>Signed macOS update feed. No newer package is published yet.</description>\n'
                         '    <language>zh-cn</language>\n  </channel>\n</rss>\n', encoding='utf-8')
     def invoke(path, verify=False, signature=None):
-        command = [args.sign_tool, '--ed-key-file', '-']
+        command = [args.sign_tool, *key_args]
         if verify:
             command.append('--verify')
         return subprocess.run(command + [str(path)] + ([signature] if signature else []), input=key_input, env=child_env,
@@ -169,7 +178,7 @@ def main():
         raise SystemExit('Tampered feed was unexpectedly accepted.')
     (args.output / 'public-key.txt').write_text(public_key + '\n', encoding='ascii')
     (args.output / 'Updates.xcconfig').write_text(
-        '// Public configuration only; private signing material stays in GitHub Actions.\n'
+        '// Public configuration only; never store private signing material here.\n'
         'CODEX_HEALTH_UPDATE_FEED_URL = https:/$()/raw.githubusercontent.com/niujt/CodexMeter/main/updates/macos/appcast.xml\n'
         'CODEX_HEALTH_UPDATE_PUBLIC_KEY = ' + public_key + '\n', encoding='utf-8')
     (args.output / 'verification.json').write_text(json.dumps({

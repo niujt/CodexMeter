@@ -221,7 +221,25 @@ Windows 版沿用黑白灰 Dashboard，支持悬浮球和摘要卡片两种样�
 
 「设置 → 关于 → 检查更新…」使用 Sparkle 的标准更新窗口：检查版本、下载、签名验证，然后安装并重启应用，无需手动拖拽 DMG。关闭设置窗口不会中断已打开的更新窗口；下载可在 Sparkle 窗口取消，网络失败可重试。
 
-仓库包含从已有 GitHub `SPARKLE_PRIVATE_KEY` 导出的公开配置，以及经过签名与篡改拒绝验证的 macOS 更新源；私钥保留在 GitHub Actions。Xcode 和构建脚本默认使用 `Resources/Updates.xcconfig`，可用 `UPDATE_XCCONFIG` 显式覆盖。更新源保留最近两个已签名版本；构建和发布验证与用户实际下载、安装、重启验收分别记录。首次从不含更新器的旧版升级仍需安装一次。发布前提与验证步骤见 [macOS 更新发布指南](docs/macos-updates.md)。
+仓库包含从已有 GitHub `SPARKLE_PRIVATE_KEY` 导出的公开配置，以及经过签名与篡改拒绝验证的 macOS 更新源；仓库只保存公开配置。Xcode 和构建脚本默认使用 `Resources/Updates.xcconfig`，可用 `UPDATE_XCCONFIG` 显式覆盖。更新源保留最近两个已签名版本；构建和发布验证与用户实际下载、安装、重启验收分别记录。首次从不含更新器的旧版升级仍需安装一次。发布前提与验证步骤见 [macOS 更新发布指南](docs/macos-updates.md)。
+
+## macOS 本地一键发布
+
+在 Mac 上安装 Xcode、Python 3.9+ 和 GitHub CLI，用 `gh auth login` 登录有仓库发布权限的账号。准备好 Apple 签名证书和原有 Sparkle 签名密钥。整个流程在本机执行，无需触发 GitHub Actions。
+
+1. 递增 `Resources/Info.plist` 的版本号和整数构建号。将 `Resources/WidgetInfo.plist` 的两个版本字段都设为新的三段版本号。填写 `updates/macos/release-notes.txt`，将源码和版本配置提交并推送至 `origin/main`，保留原来的 `appcast.xml`。
+2. 在项目根目录运行一次以下命令，保持终端打开。
+
+   ```bash
+   python3 script/release_macos.py
+   ```
+
+3. 打开终端输出的草稿链接，核对版本、说明、DMG 和 SHA-256 文件，手动点击 **Publish release**。脚本每 30 秒检查一次，草稿期间不会推送更新源。请保留原标签、提交和附件，审核期间保持本地与远端 main 不变。应用内更新说明取自本次提交的发布说明文件。
+4. 正式发布后，脚本从公开下载地址重新下载两个文件，对照本地文件、GitHub 摘要和校验文件，验证磁盘映像、安装快捷方式及内嵌签名。随后执行 Sparkle 签名、验签和篡改测试，只提交并推送签名后的 `updates/macos/appcast.xml`，再比对线上内容。最后在已安装应用内点击检查更新，验收升级、重启及小组件。
+
+**密钥配置** 默认用 Sparkle 在登录钥匙串中的 `ed25519` 账户，可用 `SPARKLE_ACCOUNT` 指定已有账户。也支持由本机密码管理器临时注入 `SPARKLE_PRIVATE_KEY`，优先于钥匙串。脚本不会从 GitHub Secrets 导出私钥。若仅有 GitHub Secret，需另行取得原密钥备份，切勿生成新密钥替代。Apple 代码签名和 Sparkle 更新签名分别验证，本流程不执行 Apple 公证。
+
+**暂停与恢复** 加 `--draft-only` 可在上传后退出。缺少匹配的钥匙串密钥时也会保留草稿。中断后按终端打印的命令运行 `python3 script/release_macos.py --resume dist/对应的发布目录`，复用原包和草稿，无需重新构建。正式发布前请先确认签名密钥可用。若更新源提交已生成但推送失败，核对提交和远端分支后重试推送。线上比对超时仅表示尚未确认缓存刷新。脚本不会覆盖同名 Release、清理构建目录、安装或重启应用。
 
 ## 构建
 
