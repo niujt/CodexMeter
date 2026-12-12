@@ -3,6 +3,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Codex Health 1.0.44</title>
+      <sparkle:version>54</sparkle:version>
+      <sparkle:shortVersionString>1.0.44</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 12 Dec 2026 03:41:34 +0000</pubDate>
+      <description>- 本机用量和在线额度可分别刷新。一方读取失败时，另一方仍会更新，并提示哪些数据不完整。
+- 权限提醒选择“不保存”后，新提醒仅在内存中保留，重新开启保存也不会补写这段历史。
+- 将小组件的更新恢复检查移到后台，减少启动时的等待。同一版本恢复成功后，后续启动会跳过重复扫描。
+- 追加会话记录时复用未变文件的统计结果，减少跨天、多模型用量的重复计算。</description>
+      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.44/CodexMeter-1.0.44-macos.dmg" length="12107212" type="application/octet-stream" sparkle:edSignature="D11t/KNgZnV2K/UN3jwkJ7PKtPviW0vNlbRTK6ZzRFgVRAeJzVmZ7A8fgXc8hBF7xyZ+Adjaa6IepL13PPNsBQ=="></enclosure>
+    </item>
+    <item>
       <title>Codex Health 1.0.43</title>
       <sparkle:version>53</sparkle:version>
       <sparkle:shortVersionString>1.0.43</sparkle:shortVersionString>
@@ -13,22 +25,12 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - 新增 Grok 团队预付余额查询，需填写 Team ID 和 Management Key。该接口已用模拟响应验证，尚未使用真实账户联调。</description>
       <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.43/CodexMeter-1.0.43-macos.dmg" length="12028453" type="application/octet-stream" sparkle:edSignature="oSguOQTwuN/gC46Ic0D8XnTB21yyeppCWM6BaKarXDDbfgJuk9znxvQVPrh7wPQCGtsSeUT4CHWN+we8c5u1Dg=="></enclosure>
     </item>
-    <item>
-      <title>Codex Health 1.0.42</title>
-      <sparkle:version>52</sparkle:version>
-      <sparkle:shortVersionString>1.0.42</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0.0</sparkle:minimumSystemVersion>
-      <pubDate>Fri, 11 Dec 2026 03:41:39 +0000</pubDate>
-      <description>- 优化任务监控刷新，减少历史会话较多时的重复扫描。
-- 任务日志按块和增量读取，降低长工具输出时的内存占用，保留旧会话恢复及状态识别。</description>
-      <enclosure url="https://github.com/niujt/CodexMeter/releases/download/macos-v1.0.42/CodexMeter-1.0.42-macos.dmg" length="11726990" type="application/octet-stream" sparkle:edSignature="QAC4OllqgjAHtSpuswcwPXWrG2HPtbCU0tfMI3812bZhsrE8S9nZ6UMQTFD/W1wsokEPhVIoBXMvmQ1gVL/iAg=="></enclosure>
-    </item>
     <title>Codex Health macOS</title>
     <link>https://github.com/niujt/CodexMeter</link>
     <description>Codex Health signed macOS updates.</description>
     <language>zh-cn</language>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: OD9qk11DjKsHbwXTE41gB2+gWfxJ2AKAmfomVLrU76IkrKf/VBpX4+5qPPNUuHAzzznSfUtdGkRks+agSoK6Dw==
-length: 2494
+edSignature: SJCiF1dYJWiADqQAKSzZ1O+CnCTu+SBFk1VoxuowzeC8+EyMGVS5SKqPO530jN4sqjSqIyMeuticrkMNNLMKAA==
+length: 2803
 -->
