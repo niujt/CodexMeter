@@ -21,6 +21,14 @@ final class PermissionStore {
     @ObservationIgnored private var persistenceURL: URL?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let fileManager: FileManager
+    // Reminders received with history disabled must stay in memory even if
+    // the user enables history again before the five-minute deadline.
+    @ObservationIgnored private var transientIDs = Set<String>()
+    @ObservationIgnored private var hasStoredHistory = false
+
+    private var retentionHours: Int {
+        defaults.object(forKey: PermissionPreferences.retentionHoursKey) as? Int ?? 24
+    }
 
     init(
         persistenceURL: URL? = nil,
@@ -36,8 +44,11 @@ final class PermissionStore {
 
     func configure(persistenceURL: URL?) {
         guard self.persistenceURL != persistenceURL else { return }
+        if retentionHours <= 0 && hasStoredHistory { persistAndNotify() }
         self.persistenceURL = persistenceURL
         events = []
+        transientIDs.removeAll()
+        hasStoredHistory = false
         errorMessage = nil
         load()
         expireAndPrune()
@@ -85,6 +96,7 @@ final class PermissionStore {
         var stored = event
         stored.status = .new
         stored.lastSeenAt = now
+        if retentionHours <= 0 { transientIDs.insert(stored.eventId) }
         events.insert(stored, at: 0)
         persistAndNotify()
         return .inserted
@@ -111,68 +123,87 @@ final class PermissionStore {
 
     func clearHistory() {
         events.removeAll()
+        transientIDs.removeAll()
         persistAndNotify()
     }
 
     func expireAndPrune(now: Date = .now, persist: Bool = true) {
-        var changed = false
+        let hours = retentionHours
+        var changed = hours <= 0 && hasStoredHistory
         let expiry = now.addingTimeInterval(-300)
+        let cutoff = now.addingTimeInterval(-Double(hours) * 3_600)
+        let previousCount = events.count
+        events.removeAll { event in
+            if transientIDs.contains(event.eventId) { return event.receivedAt <= expiry }
+            return hours <= 0 || event.receivedAt < cutoff
+        }
+        if events.count != previousCount {
+            if !transientIDs.isEmpty { transientIDs.formIntersection(events.map(\.eventId)) }
+            changed = true
+        }
         for index in events.indices where events[index].status == .new && events[index].receivedAt <= expiry {
             events[index].status = .expired
             changed = true
         }
-
-        let previousCount = events.count
-        let retentionHours = defaults.object(forKey: PermissionPreferences.retentionHoursKey) as? Int ?? 24
-        if retentionHours <= 0 {
-            events.removeAll()
-        } else {
-            let cutoff = now.addingTimeInterval(-Double(retentionHours) * 3_600)
-            events.removeAll { $0.receivedAt < cutoff }
-        }
-        changed = changed || events.count != previousCount
         if persist && changed { persistAndNotify() }
     }
 
     func nextMaintenanceDate(now: Date = .now) -> Date? {
         guard !events.isEmpty else { return nil }
-        let retentionHours = defaults.object(forKey: PermissionPreferences.retentionHoursKey) as? Int ?? 24
-        guard retentionHours > 0 else { return now }
+        let hours = retentionHours
         return events.flatMap { event -> [Date] in
-            let retention = event.receivedAt.addingTimeInterval(Double(retentionHours) * 3_600 + 0.001)
-            return event.status == .new ? [event.receivedAt.addingTimeInterval(300), retention] : [retention]
+            let expiry = event.receivedAt.addingTimeInterval(300)
+            if transientIDs.contains(event.eventId) { return [expiry] }
+            guard hours > 0 else { return [now] }
+            let retention = event.receivedAt.addingTimeInterval(Double(hours) * 3_600 + 0.001)
+            return event.status == .new ? [expiry, retention] : [retention]
         }.min()
     }
 
     private func load() {
-        guard let persistenceURL, let data = try? Data(contentsOf: persistenceURL) else { return }
+        guard let persistenceURL, fileManager.fileExists(atPath: persistenceURL.path) else { return }
+        hasStoredHistory = true
+        guard retentionHours > 0 else {
+            // An empty JSON array has no history to clear. Never restore old
+            // events, even transiently, when launching with history disabled.
+            if let size = try? persistenceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size <= 2 { hasStoredHistory = false }
+            return
+        }
         do {
+            let data = try Data(contentsOf: persistenceURL)
             events = try JSONDecoder().decode([CodexPermissionEvent].self, from: data)
                 .map(PermissionEventSanitizer.sanitize)
                 .sorted { $0.receivedAt > $1.receivedAt }
+            hasStoredHistory = !events.isEmpty
         } catch {
             errorMessage = "权限提醒历史无法读取：\(error.localizedDescription)"
         }
     }
 
     private func persistAndNotify() {
-        guard let persistenceURL else {
-            NotificationCenter.default.post(name: .codexPermissionStoreDidChange, object: self)
-            return
+        defer { NotificationCenter.default.post(name: .codexPermissionStoreDidChange, object: self) }
+        let saving = retentionHours > 0
+        if !saving {
+            // A user action can precede the retention preference observer.
+            events.removeAll { !transientIDs.contains($0.eventId) }
         }
+        guard let persistenceURL else { return }
+        let history = saving ? events.filter { !transientIDs.contains($0.eventId) } : []
+        guard !history.isEmpty || hasStoredHistory else { return }
         do {
             try fileManager.createDirectory(
                 at: persistenceURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
-            let data = try JSONEncoder().encode(events)
+            let data = try JSONEncoder().encode(history)
             try data.write(to: persistenceURL, options: .atomic)
+            hasStoredHistory = !history.isEmpty
             try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: persistenceURL.path)
             errorMessage = nil
         } catch {
             errorMessage = "权限提醒历史无法保存：\(error.localizedDescription)"
         }
-        NotificationCenter.default.post(name: .codexPermissionStoreDidChange, object: self)
     }
 }

@@ -237,29 +237,87 @@ struct WidgetRefreshTests {
         }
     }
 
-    @Test func registrationRepairsContainingAppBeforeRequestingTimeline() {
-        let app = URL(fileURLWithPath: "/synthetic/Codex Health.app")
-        var events: [String] = []
-        let status = WidgetExtensionRecovery.registerAndReload(at: app, register: { url in
-            #expect(url == app)
-            events.append("register-containing-app")
-            return 0
-        }, reload: { events.append("reload-timeline") })
-        #expect(status == 0)
-        #expect(events == ["register-containing-app", "reload-timeline"])
+    private typealias Recovery = WidgetExtensionRecovery
+
+    private func installation(path: String = "/synthetic/Widget", hash: UInt8 = 1) -> Recovery.Installation {
+        .init(path: path, code: .init(identifier: "test.widget", teamID: "TESTTEAM", hash: Data([hash])))
     }
 
-    @Test func failedRegistrationDoesNotPretendTimelineRecoverySucceeded() {
-        var reloaded = false
-        let status = WidgetExtensionRecovery.registerAndReload(
-            at: URL(fileURLWithPath: "/synthetic/Codex Health.app"),
-            register: { _ in -10811 }, reload: { reloaded = true })
-        #expect(status == -10811)
-        #expect(!reloaded)
+    @Test func launchRecoveryPersistsOnlyCompleteChecksAndSkipsAnUnchangedInstallation() {
+        var last: Recovery.Installation?
+        var scans: [String] = []
+        var registrations = 0
+        func launch(_ current: Recovery.Installation?, scanned: Bool = true, status: Int32 = 0) -> Recovery.Outcome {
+            Recovery.reconcile(.launch, installation: { current }, previous: { last },
+                scan: { scans.append($0); return scanned },
+                register: { registrations += 1; return status },
+                record: { last = $0 })
+        }
+        let original = installation()
+        let changed = installation(hash: 2)
+        let moved = installation(path: "/another/Widget", hash: 2)
+        #expect(launch(nil) == .failed)
+        #expect(launch(original, scanned: false) == .registered)
+        #expect(last == nil)
+        #expect(launch(original, status: -10811) == .failed)
+        #expect(last == nil)
+        #expect(launch(original) == .registered)
+        #expect(last == original)
+        #expect(launch(original) == .unchanged)
+        #expect(launch(changed) == .registered)
+        #expect(launch(moved) == .registered)
+        #expect(last == moved)
+        #expect(scans == [original.path, original.path, original.path, changed.path, moved.path])
+        #expect(registrations == 5)
     }
 
-    @Test @MainActor func registrationIgnoresTestExecutablesAndOtherApplications() {
-        #expect(WidgetExtensionRecovery.refreshRegistrationAndReload(bundle: Bundle(for: NSObject.self)) == nil)
+    @Test func manualRefreshRepairsRegistrationWithoutInspectingProcessesOrUpdatingLaunchHistory() {
+        func manual(status: Int32) -> Recovery.Outcome {
+            Recovery.reconcile(.manual,
+                installation: { Issue.record("manual refresh checked the signature"); return nil },
+                previous: { Issue.record("manual refresh checked launch history"); return nil },
+                scan: { _ in Issue.record("manual refresh inspected processes"); return false },
+                register: { status },
+                record: { _ in Issue.record("manual refresh overwrote launch history") })
+        }
+        #expect(manual(status: 0) == .registered)
+        #expect(manual(status: -10811) == .failed)
+    }
+
+    @Test @MainActor func registrationIgnoresTestExecutablesAndOtherApplications() async {
+        let result = await Task.detached {
+            Recovery.perform(.manual, bundle: Bundle(for: NSObject.self))
+        }.value
+        #expect(result == .failed)
+    }
+
+    @Test @MainActor func launchAndManualRequestsCoalesceOffMainAndEveryOutcomeRefreshesTheTimeline() async {
+        var reloads: [Recovery.Outcome] = []
+        let coordinator = Recovery.Coordinator(worker: { request in
+            #expect(!Thread.isMainThread)
+            return request == .launch ? .unchanged : .registered
+        }, reload: { outcome in
+            MainActor.assertIsolated()
+            reloads.append(outcome)
+        })
+        let launch = coordinator.submit(.launch)
+        coordinator.submit(.launch)
+        coordinator.submit(.manual)
+        coordinator.submit(.manual)
+        await launch.value
+        #expect(reloads == [.unchanged, .registered])
+        await coordinator.submit(.launch).value
+        #expect(reloads == [.unchanged, .registered, .unchanged])
+
+        let registered = Recovery.Coordinator(worker: { _ in .registered }, reload: { reloads.append($0) })
+        let pending = registered.submit(.launch)
+        registered.submit(.manual)
+        await pending.value
+        #expect(reloads == [.unchanged, .registered, .unchanged, .registered])
+
+        let failed = Recovery.Coordinator(worker: { _ in .failed }, reload: { reloads.append($0) })
+        await failed.submit(.manual).value
+        #expect(reloads.last == .failed)
     }
 
     @Test func recoveryRequiresDifferentCodeFromTheSameInstallationUserAndSigningIdentity() {

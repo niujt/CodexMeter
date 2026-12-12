@@ -16,7 +16,8 @@ export CODEX_HEALTH_TEST_CLEANUP="${CODEX_HEALTH_TEST_CLEANUP:-0}"
 echo "Synthetic test fixtures and build retained at $WORK_DIR"
 cd "$ROOT_DIR"
 if [[ "$MODE" == --benchmark ]]; then
-  CODEX_HEALTH_BENCHMARK=1 xcrun swift test --scratch-path "$WORK_DIR/build" --filter UsageBenchmarkTests
+  CODEX_HEALTH_BENCHMARK=1 xcrun swift test --scratch-path "$WORK_DIR/build" --no-parallel \
+    --filter 'UsageBenchmarkTests|AggregationBenchmarkTests'
 else
   xcrun swift test --scratch-path "$WORK_DIR/build"
 fi

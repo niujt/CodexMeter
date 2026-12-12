@@ -115,6 +115,62 @@ struct IncrementalUsageTests {
         #expect(removed == (try await reference(fixture: fixture, at: now)))
     }
 
+    @Test func oneAppendOnlyReprojectsItsOwnHourlyUsageAndQuotaEvents() async throws {
+        let fixture = try fixture()
+        let reset = now.addingTimeInterval(86_400)
+        func sample(_ offset: Double, _ total: Int) -> String {
+            line(offset, type: "event_msg", payload: ["type": "token_count",
+                "info": ["total_token_usage": ["total_tokens": total, "input_tokens": total]],
+                "rate_limits": ["limit_id": "codex", "secondary": ["used_percent": 30,
+                    "window_minutes": 10_080, "resets_at": reset.timeIntervalSince1970]]])
+        }
+        for index in 0..<8 {
+            var rows = [line(-100_000, type: "session_meta", payload: ["cwd": "/test/\(index % 2)"])]
+            for hour in 0..<24 {
+                let offset = Double(hour - 24) * 3600
+                rows.append(line(offset, type: "turn_context", payload: ["model": "model-\(hour % 2)"]))
+                rows.append(sample(offset, 100 + hour))
+            }
+            try write(rows, to: fixture.root.appendingPathComponent("history-\(index).jsonl"), newline: true)
+        }
+        try write([sample(-60, 50)], to: fixture.file, newline: true)
+        let reader = reader(fixture)
+        _ = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(await reader.aggregatedBucketCount >= 192)
+        #expect(await reader.aggregatedQuotaEntryCount >= 384)
+        try append(sample(-30, 100) + "\n", to: fixture.file)
+        let grown = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(await reader.reusedAggregateCount == 8)
+        #expect(await reader.aggregatedBucketCount <= 2)
+        #expect(await reader.aggregatedQuotaEntryCount == 4)
+        #expect(grown == (try await reader.load(now: now, codexHome: fixture.root, force: true)))
+        #expect(await reader.reusedAggregateCount == 0)
+        #expect(await reader.aggregatedQuotaEntryCount >= 384)
+        let cutoff = now.addingTimeInterval(-120)
+        let filtered = try await reader.load(now: now, codexHome: fixture.root, quotaSince: cutoff)
+        #expect(filtered.rateTimeline.first?.tokens == 100)
+        #expect(await reader.reusedAggregateCount == 0)
+        #expect(filtered == (try await reader.load(now: now, codexHome: fixture.root, force: true, quotaSince: cutoff)))
+    }
+
+    @Test func failedRefreshCannotLeaveAnOutdatedProjectionForRecovery() async throws {
+        let fixture = try fixture()
+        let second = fixture.root.appendingPathComponent("second.jsonl")
+        try write([token(-100, output: 100)], to: fixture.file, newline: true)
+        try write([token(-80, output: 200)], to: second, newline: true)
+        let reader = reader(fixture)
+        let first = try await reader.load(now: now, codexHome: fixture.root)
+        try write(["broken JSON"], to: fixture.file, newline: true)
+        let incomplete = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(incomplete.readWarning != nil)
+        #expect(incomplete.today == first.today)
+        try write([token(-10, output: 400)], to: fixture.file, newline: true)
+        let recovered = try await reader.load(now: now, codexHome: fixture.root)
+        #expect(recovered.readWarning == nil)
+        #expect(recovered.allTime.total == first.allTime.total + 300)
+        #expect(recovered == (try await reader.load(now: now, codexHome: fixture.root, force: true)))
+    }
+
     @Test func quotaResetAndFutureCompletionInvalidateAggregateWithoutReparsing() async throws {
         let fixture = try fixture()
         var usage = try JSONSerialization.jsonObject(with: Data(token(-10, output: 100).utf8)) as! [String: Any]
@@ -133,6 +189,8 @@ struct IncrementalUsageTests {
         let reset = try await reader.load(now: now.addingTimeInterval(6), codexHome: fixture.root)
         #expect(reset.mainMenuRate == nil)
         #expect(await reader.parsedFileCount == 0)
+        #expect(await reader.reusedAggregateCount == 1)
+        #expect(await reader.aggregatedQuotaEntryCount == 0)
         let expected = try await reference(fixture: fixture, at: now.addingTimeInterval(6))
         #expect(reset == expected)
     }

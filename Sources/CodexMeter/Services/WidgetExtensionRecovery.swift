@@ -11,26 +11,83 @@ enum WidgetExtensionRecovery {
     private static let logger = Logger(subsystem: "com.codexmeter.CodexMeter", category: "WidgetRecovery")
     @MainActor private static var registrationReload: Task<Void, Never>?
 
-    /// Refresh the containing app, not the .appex alone: Chrono rejects an
-    /// extension whose Launch Services record has lost its containing bundle.
-    /// Repeating this on explicit refresh also repairs registration changes made
-    /// after launch (for example when a local build copy is moved).
+    enum Request: Sendable { case launch, manual }
+    enum Outcome: Sendable { case unchanged, registered, failed }
+
+    struct CodeIdentity: Codable, Equatable, Sendable {
+        let identifier: String
+        let teamID: String?
+        let hash: Data
+    }
+
+    struct Installation: Codable, Equatable, Sendable {
+        let path: String
+        let code: CodeIdentity
+    }
+
+    /// Keep synchronous Security, process and Launch Services work off the UI
+    /// thread. A concurrent manual request can reuse a successful registration.
     @MainActor
-    @discardableResult
-    static func refreshRegistrationAndReload(bundle: Bundle = .main) -> OSStatus? {
-        guard bundle.bundleIdentifier == "com.codexmeter.CodexMeter",
-              bundle.bundleURL.pathExtension == "app" else { return nil }
-        registrationReload?.cancel()
-        let status = registerAndReload(at: bundle.bundleURL,
-            register: { LSRegisterURL($0 as CFURL, true) },
-            reload: { WidgetCenter.shared.reloadTimelines(ofKind: WidgetUsageCache.kind) })
-        guard status == noErr else {
-            logger.error("Containing app registration failed: \(status)")
-            return status
+    final class Coordinator {
+        private let queue = DispatchQueue(label: "com.codexmeter.widget-recovery", qos: .utility)
+        private let worker: @Sendable (Request) -> Outcome
+        private let reload: @MainActor (Outcome) -> Void
+        private var active: Task<Void, Never>?
+        private var running: Request?
+        private var pending: Request?
+
+        init(worker: @escaping @Sendable (Request) -> Outcome, reload: @escaping @MainActor (Outcome) -> Void) {
+            self.worker = worker
+            self.reload = reload
         }
-        logger.info("Refreshed containing app registration")
-        // LS registration notifications reach Chrono asynchronously. The old
-        // one-shot reload could run before the extension became available.
+
+        @discardableResult
+        func submit(_ request: Request) -> Task<Void, Never> {
+            if let active {
+                if request != running { pending = request }
+                return active
+            }
+            running = request
+            let task = Task { @MainActor in
+                while let next = self.running {
+                    let outcome: Outcome = await withCheckedContinuation { continuation in
+                        self.queue.async { [worker = self.worker] in
+                            continuation.resume(returning: worker(next))
+                        }
+                    }
+                    self.reload(outcome)
+                    if outcome == .registered && self.pending == .manual { self.pending = nil }
+                    self.running = self.pending
+                    self.pending = nil
+                }
+                self.active = nil
+            }
+            active = task
+            return task
+        }
+    }
+
+    @MainActor private static let coordinator = Coordinator(
+        worker: { perform($0) }, reload: { reloadTimelines(after: $0) })
+
+    @MainActor
+    static func recoverAfterUpdate() {
+        coordinator.submit(.launch)
+    }
+
+    @MainActor
+    static func refreshRegistrationAndReload() {
+        coordinator.submit(.manual)
+    }
+
+    @MainActor
+    private static func reloadTimelines(after outcome: Outcome) {
+        // Also replace archived views on ordinary launches and registration
+        // failures, even if saveIfChanged did not publish another cache file.
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetUsageCache.kind)
+        guard outcome == .registered else { return }
+        registrationReload?.cancel()
+        // Launch Services notifications reach Chrono asynchronously.
         registrationReload = Task { @MainActor in
             for delay in [2, 6] {
                 do { try await Task.sleep(for: .seconds(delay)) }
@@ -38,21 +95,45 @@ enum WidgetExtensionRecovery {
                 WidgetCenter.shared.reloadTimelines(ofKind: WidgetUsageCache.kind)
             }
         }
-        return status
     }
 
-    /// Injectable boundary: tests never register the developer's installation.
-    static func registerAndReload(at url: URL, register: (URL) -> OSStatus,
-                                  reload: () -> Void) -> OSStatus {
-        let status = register(url)
-        if status == noErr { reload() }
-        return status
+    static func perform(_ request: Request, bundle: Bundle = .main) -> Outcome {
+        guard bundle.bundleIdentifier == "com.codexmeter.CodexMeter",
+              bundle.bundleURL.pathExtension == "app" else { return .failed }
+        let key = "codexMeter.widget.lastRecoveredInstallation.v1"
+        let defaults = UserDefaults.standard
+        return reconcile(request, installation: {
+            guard let plugins = bundle.builtInPlugInsURL,
+                  let widget = Bundle(url: plugins.appendingPathComponent("CodexMeterWidget.appex")),
+                  widget.bundleIdentifier == "com.codexmeter.CodexMeter.WidgetV4",
+                  let path = widget.executableURL?.standardizedFileURL.path,
+                  let code = installedCode(at: path),
+                  code.identifier == widget.bundleIdentifier else { return nil }
+            return Installation(path: path, code: code)
+        }, previous: {
+            guard let data = defaults.data(forKey: key) else { return nil }
+            return try? JSONDecoder().decode(Installation.self, from: data)
+        }, scan: { scanOutdatedProcesses(at: $0).complete }, register: {
+            // Chrono needs the containing app, not just its extension.
+            let status = LSRegisterURL(bundle.bundleURL as CFURL, true)
+            if status != noErr { logger.error("Containing app registration failed: \(status)") }
+            return status
+        }, record: { installation in
+            if let data = try? JSONEncoder().encode(installation) { defaults.set(data, forKey: key) }
+        })
     }
 
-    struct CodeIdentity: Equatable {
-        let identifier: String
-        let teamID: String?
-        let hash: Data
+    /// Cache only a complete scan followed by successful registration. A
+    /// missing signature, failed inspection or partial scan must be retried.
+    static func reconcile(_ request: Request, installation: () -> Installation?, previous: () -> Installation?,
+                          scan: (String) -> Bool, register: () -> OSStatus, record: (Installation) -> Void) -> Outcome {
+        if request == .manual { return register() == noErr ? .registered : .failed }
+        guard let current = installation() else { return .failed }
+        guard current != previous() else { return .unchanged }
+        let complete = scan(current.path)
+        guard register() == noErr else { return .failed }
+        if complete { record(current) }
+        return .registered
     }
 
     struct ProcessIdentity: Equatable {
@@ -70,50 +151,41 @@ enum WidgetExtensionRecovery {
         }
     }
 
-    @MainActor
-    static func recoverAfterUpdate(bundle: Bundle = .main) {
-        guard let plugins = bundle.builtInPlugInsURL,
-              let widget = Bundle(url: plugins.appendingPathComponent("CodexMeterWidget.appex")),
-              widget.bundleIdentifier == "com.codexmeter.CodexMeter.WidgetV4",
-              let executable = widget.executableURL,
-              let installedCode = installedCode(at: executable.path),
-              installedCode.identifier == widget.bundleIdentifier else {
-            return
-        }
-        let path = executable.standardizedFileURL.path
-        retireOutdatedProcesses(at: path)
-        // Also replace archived views when the cache's displayed values haven't
-        // changed. A relaunch must not depend on saveIfChanged writing the file.
-        refreshRegistrationAndReload(bundle: bundle)
-    }
-
     @discardableResult
     static func retireOutdatedProcesses(at path: String, installedCode override: CodeIdentity? = nil) -> [pid_t] {
-        let userID = getuid()
-        var retired: [pid_t] = []
-        for process in processes(at: path) {
-            guard let installedCode = override ?? installedCode(at: path, processID: process.pid),
-                  process.requiresReplacement(at: path, installedCode: installedCode, userID: userID),
-                  identity(process.pid) == process else { continue }
-            // Recheck identity immediately before SIGTERM to avoid PID reuse.
-            if kill(process.pid, SIGTERM) == 0 { retired.append(process.pid) }
-        }
-        return retired
+        scanOutdatedProcesses(at: path, installedCode: override).retired
     }
 
-    private static func processes(at path: String) -> [ProcessIdentity] {
-        let capacity = max(32, Int(proc_listallpids(nil, 0)) + 32)
-        var pids = [pid_t](repeating: 0, count: capacity)
+    private static func scanOutdatedProcesses(at path: String, installedCode override: CodeIdentity? = nil)
+        -> (retired: [pid_t], complete: Bool) {
+        let estimated = Int(proc_listallpids(nil, 0))
+        guard estimated > 0 else { return ([], false) }
+        var pids = [pid_t](repeating: 0, count: estimated + 32)
         let count = pids.withUnsafeMutableBytes { buffer in
             proc_listallpids(buffer.baseAddress, Int32(buffer.count))
         }
-        return pids.prefix(max(0, Int(count))).compactMap { pid in
+        guard count > 0 else { return ([], false) }
+        var complete = Int(count) < pids.count
+        let userID = getuid()
+        var retired: [pid_t] = []
+        for pid in pids.prefix(Int(count)) {
             // Moving the old bundle into a backup changes proc_pidpath even
             // though this process was launched from the current installation.
-            guard pid > 1,
-                  executablePath(pid) == path || originalExecutablePath(pid) == path else { return nil }
-            return identity(pid)
+            guard pid > 1, executablePath(pid) == path || originalExecutablePath(pid) == path else { continue }
+            guard let process = identity(pid),
+                  let installedCode = override ?? installedCode(at: path, processID: pid) else {
+                complete = false
+                continue
+            }
+            guard process.requiresReplacement(at: path, installedCode: installedCode, userID: userID) else { continue }
+            // Recheck identity immediately before SIGTERM to avoid PID reuse.
+            guard identity(pid) == process, kill(pid, SIGTERM) == 0 else {
+                complete = false
+                continue
+            }
+            retired.append(pid)
         }
+        return (retired, complete)
     }
 
     static func executablePath(_ pid: pid_t) -> String? {

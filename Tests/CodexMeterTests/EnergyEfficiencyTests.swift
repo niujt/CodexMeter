@@ -52,6 +52,25 @@ struct EnergyEfficiencyTests {
         #expect(store.nextMaintenanceDate(now: now) == nil)
     }
 
+    @MainActor @Test func transientPermissionsExpireOnceWithoutWritingOrPolling() throws {
+        let fixture = try permissionFixture()
+        fixture.defaults.set(0, forKey: PermissionPreferences.retentionHoursKey)
+        let store = PermissionStore(persistenceURL: fixture.file, defaults: fixture.defaults)
+        let event = CodexPermissionEvent(eventId: "memory-only", receivedAt: now,
+            sessionId: "demo", turnId: "turn", project: .init(name: "Demo", cwd: "/demo"),
+            permission: .init(mode: "default", toolName: "Bash"), codex: .init(model: "test"))
+        store.ingest(event, now: now)
+        let deadline = now.addingTimeInterval(300)
+        #expect(store.nextMaintenanceDate(now: now) == deadline)
+        store.markSeen(event.id)
+        store.expireAndPrune(now: now.addingTimeInterval(299))
+        #expect(store.nextMaintenanceDate(now: now.addingTimeInterval(299)) == deadline)
+        store.expireAndPrune(now: deadline)
+        #expect(store.events.isEmpty)
+        #expect(store.nextMaintenanceDate(now: deadline) == nil)
+        #expect(!FileManager.default.fileExists(atPath: fixture.file.path))
+    }
+
     @MainActor @Test func permissionsWriteOnlyOnActualExpiryAndScheduleRetentionOnce() throws {
         let fixture = try permissionFixture()
         let store = PermissionStore(persistenceURL: fixture.file, defaults: fixture.defaults)

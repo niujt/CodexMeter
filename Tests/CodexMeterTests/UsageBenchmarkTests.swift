@@ -50,14 +50,22 @@ struct UsageBenchmarkTests {
         #expect(await reader.parsedFileCount == 1)
         #expect(await reader.persistedSummaryCount == 1)
         #expect(await reader.readByteCount < 20_000)
+        let appendBuckets = await reader.aggregatedBucketCount
+        let reused = await reader.reusedAggregateCount
+        #expect(appendBuckets == 1)
+        #expect(reused == fileCount)
         start = .now
         let forced = try await reader.load(now: now, codexHome: root, force: true)
         timings["forced_full_ms"] = milliseconds(start.duration(to: .now))
         bytes["forced_full"] = await reader.readByteCount
         #expect(incremental == forced)
         #expect(forced.fileCount == fileCount + 1)
+        let fullBuckets = await reader.aggregatedBucketCount
+        #expect(fullBuckets == fileCount + 1)
         let result: [String: Any] = ["synthetic": true, "files": fileCount + 1,
             "long_session_events": longEvents, "timings": timings, "read_bytes": bytes,
+            "append_aggregated_buckets": appendBuckets, "append_reused_contributions": reused,
+            "full_aggregated_buckets": fullBuckets,
             "append_matches_full_parse": incremental == forced]
         let report = base.appendingPathComponent("benchmark.json")
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: report)

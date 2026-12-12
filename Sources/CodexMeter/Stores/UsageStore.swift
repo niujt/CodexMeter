@@ -34,6 +34,18 @@ struct UsageRefreshFeedback: Equatable {
     }
 }
 
+/// The local source is independent of login, network availability and the lifetime of a quota request.
+protocol LocalUsageReading: Actor {
+    nonisolated var calendar: Calendar { get }
+    var cacheWarning: String? { get }
+    func loadWithActivity(now: Date, codexHome: URL?, force: Bool, quotaSince: Date,
+                          onFileProgress: (@Sendable (Int, Int) async -> Void)?,
+                          onActivity: (@Sendable (Int, Int) async -> Void)?,
+                          onProgress: (@Sendable (UsageSnapshot, Int, Int) async -> Void)?) async throws -> UsageSnapshot
+}
+
+extension CodexUsageReader: LocalUsageReading {}
+
 @MainActor
 @Observable
 final class UsageStore {
@@ -52,9 +64,11 @@ final class UsageStore {
     private(set) var readFiles = 0
     private(set) var reusedFiles = 0
     private var hasCompleteSnapshot = false
+    private var lastReadFailed = false
+    @ObservationIgnored private var pendingQuota: LiveQuotaObservation?
     private(set) var lastSuccessfulRefresh: Date?
     @ObservationIgnored private var lastSuccessfulTokenDay: DateInterval?
-    @ObservationIgnored private let reader: CodexUsageReader
+    @ObservationIgnored private let reader: any LocalUsageReading
     @ObservationIgnored private let quotaClient: LiveQuotaClient?
     @ObservationIgnored private var quotaTask: Task<LiveQuotaObservation, Error>?
     private var lastQuotaAttempt: Date?
@@ -66,7 +80,7 @@ final class UsageStore {
     @ObservationIgnored private var loadTask: Task<UsageSnapshot, Error>?
     private var generation = UUID()
 
-    init(reader: CodexUsageReader = CodexUsageReader(cacheDirectory: CodexUsageReader.defaultCacheDirectory()),
+    init(reader: any LocalUsageReading = CodexUsageReader(cacheDirectory: CodexUsageReader.defaultCacheDirectory()),
          folderAccess: CodexFolderAccess = CodexFolderAccess(), defaults: UserDefaults = .standard,
          effectsEnabled: Bool = true, clock: @escaping () -> Date = { .now }, quotaClient: LiveQuotaClient? = nil) {
         self.reader = reader
@@ -79,7 +93,9 @@ final class UsageStore {
     }
 
     var loadingMessage: String {
-        if isWaitingForQuota { return "本机用量已读取，正在查询账户额度…" }
+        if isWaitingForQuota {
+            return lastReadFailed ? "本机用量读取失败，正在查询账户额度…" : "本机用量已读取，正在查询账户额度…"
+        }
         return totalFiles == 0 ? "正在查找用量文件…" : "检查文件：\(processedFiles) / \(totalFiles) · 实际读取 \(readFiles) 个 · 复用缓存 \(reusedFiles) 个"
     }
     var selectedCodexPath: String {
@@ -111,6 +127,8 @@ final class UsageStore {
             loadTask?.cancel()
             quotaTask?.cancel()
             lastQuotaAttempt = nil
+            pendingQuota = nil
+            lastReadFailed = false
             lastSuccessfulTokenDay = nil
             lastSuccessfulRefresh = nil
             hasCompleteSnapshot = false
@@ -131,6 +149,8 @@ final class UsageStore {
         loadTask?.cancel()
         quotaTask?.cancel()
         lastQuotaAttempt = nil
+        pendingQuota = nil
+        lastReadFailed = false
         generation = UUID()
         context = next
         resetHistory.synchronize(context: next)
@@ -165,7 +185,7 @@ final class UsageStore {
     func refreshIfNeeded() async {
         synchronizeContext()
         let now = clock()
-        if let lastSuccessfulTokenDay, let lastSuccessfulRefresh,
+        if !lastReadFailed, let lastSuccessfulTokenDay, let lastSuccessfulRefresh,
            now >= lastSuccessfulTokenDay.start, now < lastSuccessfulTokenDay.end,
            RefreshPolicy.nextRefreshDate(lastAttempt: lastSuccessfulRefresh,
                                          interval: RefreshPolicy.interval(defaults: defaults), now: now) > now { return }
@@ -196,7 +216,12 @@ final class UsageStore {
         if let quotaClient, context.quotaScope != nil,
            userInitiated || force || quotaCheckDue {
             lastQuotaAttempt = now
-            quotaTask = Task { try await quotaClient.load(context: context) }
+            quotaTask = Task { [weak self] in
+                let observation = try await quotaClient.load(context: context)
+                try Task.checkCancellation()
+                self?.receiveQuota(observation, request: request)
+                return observation
+            }
         } else {
             quotaTask = nil
         }
@@ -223,82 +248,119 @@ final class UsageStore {
         loadTask = task
         defer {
             quotaTask?.cancel()
-            if generation == request { refreshPhase = .idle; loadTask = nil; self.quotaTask = nil }
-        }
-        do {
-            var loaded = try await task.value
-            var quotaWarning: String?
-            if let quotaTask {
-                guard request == generation else { return }
-                if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
-                guard request == generation else { return }
-                var local = loaded
-                QuotaRateCache.restoreMissing(into: &local, scope: context.quotaScope, defaults: defaults, now: clock())
-                snapshot = local
-                refreshPhase = .waitingForQuota
-                do {
-                    let observation = try await quotaTask.value
-                    observation.apply(to: &loaded, now: clock())
-                } catch {
-                    if !(error is CancellationError) { quotaWarning = error.localizedDescription }
-                }
+            if generation == request {
+                refreshPhase = .idle
+                loadTask = nil
+                self.quotaTask = nil
+                pendingQuota = nil
             }
-            guard request == generation else { return }
-            if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
-            guard request == generation else { return }
+        }
+
+        // The two sources can finish in either order. Only a directory/login
+        // change invalidates both. A failed file scan must not cancel the quota.
+        let local = await task.result
+        guard request == generation else { return }
+        if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
+        guard request == generation else { return }
+
+        var usage: UsageSnapshot
+        var localWarning: String?
+        var cacheWarning: String?
+        switch local {
+        case .success(let loaded):
+            usage = loaded
             hasCompleteSnapshot = true
-            let completedAt = clock()
-            lastSuccessfulRefresh = completedAt
+            lastSuccessfulRefresh = clock()
             lastSuccessfulTokenDay = tokenDay
             processedFiles = loaded.fileCount
-            QuotaRateCache.restoreMissing(into: &loaded, scope: context.quotaScope, defaults: defaults, now: completedAt)
-            snapshot = loaded
-            QuotaRateCache.save(loaded, scope: context.quotaScope, defaults: defaults, now: completedAt)
-            if let scope = context.quotaScope, let rate = snapshot.sevenDayRate {
-                if !snapshot.mainRateIsCached, let sampledAt = snapshot.mainRateSampledAt {
-                    RateHistory.append(rate, sampledAt: sampledAt, scope: scope, defaults: defaults, now: completedAt)
-                }
-                if effectsEnabled, snapshot.currentSevenDayRate(at: completedAt) != nil {
-                    UsageNotifier.evaluate(rate, scope: scope, velocity: measuredVelocity)
-                }
-            }
-            let cacheWarning = await reader.cacheWarning
-            guard request == generation else { return }
-            errorMessage = [snapshot.readWarning, cacheWarning, quotaWarning].compactMap { $0 }.joined(separator: "\n")
-            if errorMessage?.isEmpty == true { errorMessage = nil }
+            localWarning = loaded.readWarning
+            lastReadFailed = false
+        case .failure(let error):
+            // Roll back partial file progress only. Do not date old totals as today's.
+            usage = previous
+            lastReadFailed = true
+            let detail = hasCompleteSnapshot ? "已保留当前目录的上次结果" : "暂无完整的本机统计"
+            localWarning = "本机用量读取失败，\(detail)：\(error.localizedDescription)"
+        }
+
+        if quotaTask != nil {
+            refreshPhase = .waitingForQuota
+            snapshot = mergingQuota(into: usage, scope: context.quotaScope, at: clock())
+        }
+        if !lastReadFailed { cacheWarning = await reader.cacheWarning }
+        let remote = await quotaTask?.result
+        guard request == generation else { return }
+        if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
+        guard request == generation else { return }
+
+        let completedAt = clock()
+        var quotaWarning: String?
+        if case .failure(let error) = remote { quotaWarning = error.localizedDescription }
+        let failed = lastReadFailed && pendingQuota == nil
+        snapshot = failed ? previous : mergingQuota(into: usage, scope: context.quotaScope, at: completedAt)
+        errorMessage = [localWarning, cacheWarning, quotaWarning].compactMap { $0 }.joined(separator: "\n")
+        if errorMessage?.isEmpty == true { errorMessage = nil }
+        if !failed {
+            recordQuota(scope: context.quotaScope, at: completedAt)
             if effectsEnabled {
-                publishWidget(tokenDay: tokenDay, forceReload: userInitiated)
+                publishWidget(forceReload: userInitiated)
                 if snapshot != previous { NotificationCenter.default.post(name: .codexHealthUsageDidRefresh, object: self) }
             }
-            if userInitiated {
-                var feedback = UsageRefreshFeedback.completed(previous: previous, loaded: snapshot, checkedAt: clock(),
-                                                              hasWarning: errorMessage != nil)
-                feedback.detail = errorMessage
-                refreshFeedback = feedback
-            }
-        } catch {
-            guard request == generation else { return }
-            if synchronizeContext() { await refresh(force: force, userInitiated: userInitiated); return }
-            guard request == generation, !(error is CancellationError) else { return }
-            snapshot = previous
-            errorMessage = "读取失败，已保留当前目录的上次结果：\(error.localizedDescription)"
-            if userInitiated { refreshFeedback = .init(outcome: .failed, checkedAt: clock(), detail: errorMessage) }
+        }
+        if userInitiated {
+            var feedback = failed ? UsageRefreshFeedback(outcome: .failed, checkedAt: completedAt)
+                : UsageRefreshFeedback.completed(previous: previous, loaded: snapshot, checkedAt: completedAt,
+                                                 hasWarning: errorMessage != nil)
+            feedback.detail = errorMessage
+            refreshFeedback = feedback
         }
     }
 
-    private func publishWidget(tokenDay: DateInterval? = nil, forceReload: Bool = false) {
-        let usage = WidgetUsageData(todayTokens: snapshot.today.total, weekTokens: snapshot.lastSevenDays.total,
+    private func receiveQuota(_ observation: LiveQuotaObservation, request: UUID) {
+        // LiveQuotaClient already checked the login again after the response.
+        guard request == generation, let scope = context?.quotaScope,
+              observation.sampledAt >= scope.since, observation.sampledAt <= clock() else { return }
+        pendingQuota = observation
+        if refreshPhase == .readingFiles {
+            observation.apply(to: &snapshot, now: clock())
+            if effectsEnabled { NotificationCenter.default.post(name: .codexHealthUsageDidRefresh, object: self) }
+        }
+    }
+
+    private func mergingQuota(into local: UsageSnapshot, scope: QuotaScope?, at now: Date) -> UsageSnapshot {
+        var result = local
+        pendingQuota?.apply(to: &result, now: now)
+        QuotaRateCache.restoreMissing(into: &result, scope: scope, defaults: defaults, now: now)
+        return result
+    }
+
+    private func recordQuota(scope: QuotaScope?, at now: Date) {
+        guard let scope else { return }
+        QuotaRateCache.save(snapshot, scope: scope, defaults: defaults, now: now)
+        guard let rate = snapshot.sevenDayRate else { return }
+        if !snapshot.mainRateIsCached, let sampledAt = snapshot.mainRateSampledAt {
+            RateHistory.append(rate, sampledAt: sampledAt, scope: scope, defaults: defaults, now: now)
+        }
+        if effectsEnabled, snapshot.currentSevenDayRate(at: now) != nil {
+            UsageNotifier.evaluate(rate, scope: scope, velocity: measuredVelocity)
+        }
+    }
+
+    var widgetUsage: WidgetUsageData {
+        WidgetUsageData(todayTokens: snapshot.today.total, weekTokens: snapshot.lastSevenDays.total,
             monthTokens: snapshot.thisMonth.total, contextTokens: snapshot.currentContextUsed,
             contextLimit: snapshot.contextWindow, ratePercent: snapshot.sevenDayRate?.usedPercent,
             rateWindowMinutes: snapshot.sevenDayRate?.windowMinutes, updatedAt: clock(),
             sampledAt: snapshot.mainRateSampledAt, rateResetsAt: snapshot.sevenDayRate?.resetsAt,
-            sourceIncomplete: !hasCompleteSnapshot || snapshot.readWarning != nil, contextID: context?.id,
-            quotaVelocity: measuredVelocity?.percentPerHour, tokenDay: tokenDay)
+            sourceIncomplete: lastReadFailed || !hasCompleteSnapshot || snapshot.readWarning != nil, contextID: context?.id,
+            quotaVelocity: measuredVelocity?.percentPerHour, tokenDay: lastSuccessfulTokenDay)
+    }
+
+    private func publishWidget(forceReload: Bool = false) {
         do {
-            try WidgetUsageCache.publish(usage, forceReload: forceReload) {
-                if forceReload,
-                   WidgetExtensionRecovery.refreshRegistrationAndReload() == noErr { return }
-                WidgetCenter.shared.reloadTimelines(ofKind: WidgetUsageCache.kind)
+            try WidgetUsageCache.publish(widgetUsage, forceReload: forceReload) {
+                if forceReload { WidgetExtensionRecovery.refreshRegistrationAndReload() }
+                else { WidgetCenter.shared.reloadTimelines(ofKind: WidgetUsageCache.kind) }
             }
         } catch { errorMessage = [errorMessage, "小组件缓存写入失败：\(error.localizedDescription)"].compactMap { $0 }.joined(separator: "\n") }
     }
@@ -314,9 +376,7 @@ final class UsageStore {
     private func receivePartialSnapshot(_ partial: UsageSnapshot, completed: Int, request: UUID) {
         guard request == generation else { return }
         if completed > 0 {
-            var partial = partial
-            QuotaRateCache.restoreMissing(into: &partial, scope: context?.quotaScope, defaults: defaults, now: clock())
-            snapshot = partial
+            snapshot = mergingQuota(into: partial, scope: context?.quotaScope, at: clock())
         }
     }
 

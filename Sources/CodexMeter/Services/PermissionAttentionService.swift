@@ -113,7 +113,9 @@ final class PermissionAttentionService {
         }
         if retentionObserver == nil {
             retentionObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                // Apply a switch to "不保存" on this main-queue notification,
+                // before another preference change or a directory switch.
+                MainActor.assumeIsolated {
                     guard let self else { return }
                     let hours = self.defaults.object(forKey: PermissionPreferences.retentionHoursKey) as? Int ?? 24
                     guard hours != self.scheduledRetentionHours else { return }

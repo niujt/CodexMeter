@@ -39,7 +39,7 @@ struct LiveQuotaTests {
         var nextResponseGate: AsyncStream<Void>?
         let body: Data
         init(_ body: Data) { self.body = body }
-        func setFailure() { fail = true }
+        func setFailure(_ value: Bool = true) { fail = value }
         func pauseNextResponse(until gate: AsyncStream<Void>) { nextResponseGate = gate }
         func send(_ request: URLRequest) async throws -> (Data, Int) {
             calls += 1
@@ -177,6 +177,162 @@ struct LiveQuotaTests {
             return (body, 200)
         })
         await #expect(throws: LiveQuotaError.self) { try await client.load(context: context) }
+    }
+
+    private actor LocalSource: LocalUsageReading {
+        nonisolated let calendar = Calendar(identifier: .gregorian)
+        var cacheWarning: String? { nil }
+        var total: Int?
+        var gate: AsyncStream<Void>?
+        var calls = 0
+        func set(_ total: Int?, gate: AsyncStream<Void>? = nil) { self.total = total; self.gate = gate }
+        func loadWithActivity(now: Date, codexHome: URL?, force: Bool, quotaSince: Date,
+                              onFileProgress: (@Sendable (Int, Int) async -> Void)?,
+                              onActivity: (@Sendable (Int, Int) async -> Void)?,
+                              onProgress: (@Sendable (UsageSnapshot, Int, Int) async -> Void)?) async throws -> UsageSnapshot {
+            calls += 1
+            if let gate { for await _ in gate { break } }
+            try Task.checkCancellation()
+            var value = UsageSnapshot.empty
+            value.today.total = total ?? 999
+            value.lastUpdated = now
+            await onProgress?(value, 1, 2)
+            guard total != nil else { throw CocoaError(.fileReadNoPermission) }
+            value.fileCount = 2
+            return value
+        }
+    }
+
+    @MainActor private func isolatedStore(_ reader: LocalSource, transport: Transport,
+                                           clock: @escaping () -> Date) throws -> (UsageStore, UserDefaults, URL) {
+        let root = TestFixtureDirectory.root.appendingPathComponent("refresh-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try auth(root)
+        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.Independent." + UUID().uuidString))
+        let observedAt = now
+        let client = LiveQuotaClient(transport: { try await transport.send($0) }, clock: { observedAt })
+        return (UsageStore(reader: reader, folderAccess: CodexFolderAccess(defaults: defaults, selectedURL: root),
+                           defaults: defaults, effectsEnabled: false, clock: clock, quotaClient: client), defaults, root)
+    }
+
+    @MainActor @Test func liveResultSurvivesFailedLocalReadAndDoesNotThrottleRecovery() async throws {
+        let reader = LocalSource()
+        let transport = Transport(response(percent: 37))
+        let (store, defaults, _) = try isolatedStore(reader, transport: transport, clock: { now })
+        await store.refresh(userInitiated: true)
+        #expect(store.snapshot.today.total == 0)
+        #expect(store.snapshot.mainRateSampledAt == now)
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 37)
+        #expect(store.lastSuccessfulRefresh == nil)
+        #expect(store.refreshFeedback?.outcome == .incomplete)
+        let scope = try #require(store.context?.quotaScope)
+        #expect(RateHistory.samples(scope: scope, defaults: defaults).count == 1)
+        var restored = UsageSnapshot.empty
+        QuotaRateCache.restore(into: &restored, scope: scope, defaults: defaults, now: now)
+        #expect(restored.sevenDayRate?.usedPercent == 37)
+
+        await reader.set(260)
+        await store.refreshIfNeeded()
+        #expect(store.lastSuccessfulRefresh == now)
+        #expect(store.snapshot.today.total == 260)
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 37)
+        #expect(store.errorMessage == nil)
+        #expect(await transport.calls == 1)
+        #expect(RateHistory.samples(scope: scope, defaults: defaults).count == 1)
+    }
+
+    @MainActor @Test func liveResultIsVisibleWhileFilesAreBlockedAndSurvivesProgress() async throws {
+        let reader = LocalSource()
+        let gate = AsyncStream<Void>.makeStream()
+        await reader.set(410, gate: gate.stream)
+        let (store, _, _) = try isolatedStore(reader, transport: Transport(response(percent: 28)), clock: { now })
+        let pending = Task { await store.refresh(userInitiated: true) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while store.snapshot.sevenDayRate == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 28)
+        #expect(store.isRefreshing)
+        #expect(store.lastSuccessfulRefresh == nil)
+        gate.continuation.finish()
+        await pending.value
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 28)
+        #expect(store.snapshot.today.total == 410)
+        #expect(store.refreshFeedback?.outcome == .newSample)
+    }
+
+    @MainActor @Test func liveQuotaAfterMidnightDoesNotRedatePreviousTokenTotals() async throws {
+        let reader = LocalSource()
+        await reader.set(70)
+        let transport = Transport(response(percent: 57))
+        await transport.setFailure()
+        let yesterday = now.addingTimeInterval(-86_400)
+        var time = yesterday
+        let (store, _, root) = try isolatedStore(reader, transport: transport, clock: { time })
+        try FileManager.default.setAttributes([.modificationDate: yesterday.addingTimeInterval(-60)],
+                                               ofItemAtPath: root.appendingPathComponent("auth.json").path)
+        await store.refresh(userInitiated: true)
+        #expect(store.snapshot.sevenDayRate == nil)
+        #expect(store.widgetUsage.sourceIncomplete == false)
+        let day = try #require(store.widgetUsage.tokenDay)
+        time = now
+        await reader.set(nil)
+        await transport.setFailure(false)
+        await store.refresh(userInitiated: true)
+        let widget = store.widgetUsage
+        #expect(store.lastSuccessfulRefresh == yesterday)
+        #expect(widget.ratePercent == 57)
+        #expect(widget.todayTokens == 70)
+        #expect(widget.tokenDay == day)
+        #expect(!widget.hasCurrentTokenTotals(at: now, calendar: reader.calendar))
+        #expect(widget.sourceIncomplete == true)
+        #expect(store.refreshFeedback?.outcome == .incomplete)
+    }
+
+    @MainActor @Test func bothFailuresPreserveLastGoodLocalTimeAndDoNotHideEitherError() async throws {
+        let reader = LocalSource()
+        await reader.set(70)
+        let transport = Transport(response(percent: 46))
+        var time = now
+        let (store, _, _) = try isolatedStore(reader, transport: transport, clock: { time })
+        await store.refresh(userInitiated: true)
+        let previous = store.snapshot
+        time = now.addingTimeInterval(12)
+        await reader.set(nil)
+        await transport.setFailure()
+        await store.refresh(userInitiated: true)
+        #expect(store.lastSuccessfulRefresh == now)
+        #expect(store.snapshot == previous)
+        #expect(store.errorMessage?.contains("读取失败") == true)
+        #expect(store.errorMessage?.contains("账户额度服务") == true)
+        #expect(store.refreshFeedback?.outcome == .failed)
+        await reader.set(88)
+        await store.refreshIfNeeded()
+        #expect(store.snapshot.today.total == 88)
+        #expect(await transport.calls == 2)
+    }
+
+    @MainActor @Test func staleQuotaCannotReturnAfterAccountSwitchDuringFailedRead() async throws {
+        let reader = LocalSource()
+        let transport = Transport(response(percent: 47))
+        let gate = AsyncStream<Void>.makeStream()
+        await transport.pauseNextResponse(until: gate.stream)
+        let (store, defaults, root) = try isolatedStore(reader, transport: transport, clock: { now })
+        let pending = Task { await store.refresh(userInitiated: true) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await transport.calls < 1 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try auth(root, account: "synthetic-B")
+        #expect(store.synchronizeContext())
+        gate.continuation.finish()
+        await pending.value
+        let scope = try #require(store.context?.quotaScope)
+        #expect(store.snapshot.sevenDayRate == nil)
+        #expect(store.snapshot.today.total == 0)
+        #expect(store.refreshFeedback == nil)
+        #expect(!store.isRefreshing)
+        #expect(RateHistory.samples(scope: scope, defaults: defaults).isEmpty)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CODEX_HEALTH_LIVE_QUOTA_CHECK"] == "1"))

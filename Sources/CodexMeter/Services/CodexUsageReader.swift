@@ -50,6 +50,7 @@ actor CodexUsageReader {
     private var scannedFingerprints: [String: FileFingerprint] = [:]
     private var aggregateSnapshot: UsageSnapshot?
     private var aggregateFingerprints: [String: FileFingerprint] = [:]
+    private var fileContributions: [String: FileContribution] = [:]
     private var sortedFiles: [URL] = []
     private var sortFingerprints: [String: FileFingerprint] = [:]
     private var aggregateQuotaSince: Date?
@@ -85,6 +86,7 @@ actor CodexUsageReader {
     private(set) var incrementalFileCount = 0
     private(set) var readByteCount = 0
     private(set) var aggregatedBucketCount = 0
+    private(set) var aggregatedQuotaEntryCount = 0
     private(set) var reusedAggregateCount = 0
     private(set) var persistedSummaryCount = 0
     private(set) var finalizedSnapshotCount = 0
@@ -235,15 +237,14 @@ actor CodexUsageReader {
             sortFingerprints = [:]
             aggregateSnapshot = nil
             aggregateDate = nil
+            fileContributions = [:]
         }
         if force { directoryCache = [:] }
         let files = try jsonlFiles(in: root)
         let paths = Set(files.map(\.path))
-        let startOfToday = calendar.startOfDay(for: now)
-        let sevenDaysAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
-        let thirtyDaysAgo = calendar.date(byAdding: .day, value: -29, to: startOfToday) ?? startOfToday
+        let period = ProjectionPeriod(now: now, calendar: calendar, quotaSince: quotaSince)
         let speedWindowStart = now.addingTimeInterval(-RecentReplySpeed.windowSeconds)
-        let timelineSince = max(thirtyDaysAgo, quotaSince)
+        let timelineSince = max(period.thirtyDaysAgo, quotaSince)
         // Directory enumeration can return the physical path (such as /private/var)
         // even when the configured root uses its system alias.
         var rootPaths = [root.path]
@@ -265,7 +266,7 @@ actor CodexUsageReader {
             guard let cached = fileCache[path] else { continue }
             let summary = cached.fragmentSummary ?? cached.summary
             // Keep recent project usage from previously read archives, including across app restarts.
-            if isArchived(path), summary.buckets.contains(where: { $0.key.hour >= thirtyDaysAgo && $0.value.usage.total > 0 }) {
+            if isArchived(path), summary.buckets.contains(where: { $0.key.hour >= period.thirtyDaysAgo && $0.value.usage.total > 0 }) {
                 missingArchives[path] = cached
             } else {
                 fileCache[path] = nil
@@ -278,14 +279,18 @@ actor CodexUsageReader {
         incrementalFileCount = 0
         readByteCount = 0
         aggregatedBucketCount = 0
+        aggregatedQuotaEntryCount = 0
         reusedAggregateCount = 0
         persistedSummaryCount = 0
         finalizedSnapshotCount = 0
-        if !force, aggregateQuotaSince == quotaSince, scannedFingerprints.count == files.count,
-           scannedFingerprints == aggregateFingerprints,
+        // Only reuse projections from a completed load with the same time and account boundaries.
+        let sameHour = aggregateDate.map { date in
+            now >= date && calendar.dateInterval(of: .hour, for: now)?.start == calendar.dateInterval(of: .hour, for: date)?.start
+        } ?? false
+        let canReuse = !force && aggregateSnapshot != nil && aggregateQuotaSince == quotaSince && sameHour
+            && (nextProjectionChangeAt.map { now < $0 } ?? true)
+        if canReuse, scannedFingerprints.count == files.count, scannedFingerprints == aggregateFingerprints,
            let previous = aggregateSnapshot, let date = aggregateDate,
-           nextProjectionChangeAt.map({ now < $0 }) ?? true,
-           now >= date, calendar.dateInterval(of: .hour, for: now)?.start == calendar.dateInterval(of: .hour, for: date)?.start,
            ![previous.primaryRate, previous.secondaryRate, previous.mainMenuRate, previous.sparkRate]
             .compactMap({ $0 }).contains(where: { $0.resetsAt > date && $0.resetsAt <= now }) {
             var reused = previous
@@ -303,6 +308,10 @@ actor CodexUsageReader {
         }
         // Any incomplete refresh must not leave a reusable aggregate behind.
         aggregateSnapshot = nil
+        let reusable = canReuse ? fileContributions : [:]
+        fileContributions = [:]
+        var contributions: [String: FileContribution] = [:]
+        contributions.reserveCapacity(files.count)
 
         var snapshot = UsageSnapshot.empty
         snapshot.dataPath = root.path
@@ -318,40 +327,20 @@ actor CodexUsageReader {
         var monthProjects: [String: ProjectAccumulator] = [:]
         var models: [String: ModelAccumulator] = [:]
         var daily: [Date: Int] = [:]
-        let monthInterval = calendar.dateInterval(of: .month, for: now)
         var presentSessionIDs = Set<String>()
 
-        func accumulateUsage(_ summary: SessionSummary, session: ProjectSessionIdentity,
+        func accumulateUsage(_ value: FileContribution, projectPath: String, session: ProjectSessionIdentity,
                              status: ProjectModelSessionUsage.Status) {
-            let projectPath = summary.project
-            var week = ProjectSessionRange(), today = ProjectSessionRange(), month = ProjectSessionRange()
-            for (key, bucket) in summary.buckets where key.hour <= now {
-                aggregatedBucketCount += 1
-                let usage = bucket.usage
-                if key.hour >= sevenDaysAgo {
-                    week.add(bucket, model: key.model)
-                    daily[calendar.startOfDay(for: key.hour), default: 0] += usage.total
-                    models[key.model, default: .empty].add(bucket)
-                    snapshot.lastSevenDays = snapshot.lastSevenDays + usage
-                }
-                if key.hour >= startOfToday {
-                    today.add(bucket, model: key.model)
-                    snapshot.today = snapshot.today + usage
-                }
-                if key.hour >= thirtyDaysAgo {
-                    month.add(bucket, model: key.model)
-                    if status == .deleted { snapshot.allTime = snapshot.allTime + usage }
-                    if usage.total > 0 {
-                        snapshot.recentRecords.append(UsageRecord(date: key.hour, project: projectPath, model: key.model, usage: usage))
-                    }
-                }
-                if let monthInterval, monthInterval.contains(key.hour), status != .deleted || key.hour >= thirtyDaysAgo {
-                    snapshot.thisMonth = snapshot.thisMonth + usage
-                }
-            }
-            if week.lastActive != nil { projects[projectPath, default: .empty].add(week, session: session, status: status) }
-            if today.lastActive != nil { todayProjects[projectPath, default: .empty].add(today, session: session, status: status) }
-            if month.lastActive != nil { monthProjects[projectPath, default: .empty].add(month, session: session, status: status) }
+            snapshot.today = snapshot.today + value.todayUsage
+            snapshot.lastSevenDays = snapshot.lastSevenDays + value.weekUsage
+            snapshot.thisMonth = snapshot.thisMonth + value.monthUsage
+            if status == .deleted { snapshot.allTime = snapshot.allTime + value.deletedUsage }
+            snapshot.recentRecords.append(contentsOf: value.records)
+            for (date, count) in value.daily { daily[date, default: 0] += count }
+            for (name, model) in value.models { models[name, default: .empty].merge(model) }
+            if value.week.lastActive != nil { projects[projectPath, default: .empty].add(value.week, session: session, status: status) }
+            if value.today.lastActive != nil { todayProjects[projectPath, default: .empty].add(value.today, session: session, status: status) }
+            if value.month.lastActive != nil { monthProjects[projectPath, default: .empty].add(value.month, session: session, status: status) }
         }
 
         var failedFiles = 0
@@ -454,10 +443,12 @@ actor CodexUsageReader {
                 lastPublished = .now
             }
             let summary: SessionSummary
+            var reusableContribution: FileContribution?
             do {
                 let fingerprint = try scannedFingerprints[file.path] ?? fileFingerprint(for: file)
                 if !force, let cached = fileCache[file.path], !cached.needsReparse, cached.fingerprint == fingerprint {
                     summary = displayedSummary(cached)
+                    reusableContribution = reusable[file.path]
                     reusedFileCount += 1
                 } else {
                     parsedFileCount += 1
@@ -501,7 +492,11 @@ actor CodexUsageReader {
                     snapshot.replySpeedSamples.append(sample)
                 }
             }
-            accumulateUsage(summary, session: session, status: isArchived(file.path) ? .archived : .active)
+            let contribution = reusableContribution ?? project(summary, period: period)
+            if reusableContribution != nil { reusedAggregateCount += 1 }
+            contributions[file.path] = contribution
+            accumulateUsage(contribution, projectPath: summary.project, session: session,
+                            status: isArchived(file.path) ? .archived : .active)
             if let event = summary.latestEvent, event.timestamp > latestContextTimestamp {
                 latestContextTimestamp = event.timestamp
                 snapshot.currentContextUsed = event.currentContextUsed
@@ -509,17 +504,12 @@ actor CodexUsageReader {
                 snapshot.lastUpdated = event.timestamp
             }
 
-            for (key, usage) in summary.quotaUsage where key.date >= quotaSince && !isSparkModel(key.model) {
-                if key.date > now {
-                    recordFutureChange(at: key.date)
-                } else {
-                    cycleTokens[key.cycle, default: 0] += usage.total
-                }
-            }
+            if let date = contribution.nextChange { recordFutureChange(at: date) }
+            for (cycle, tokens) in contribution.cycleTokens { cycleTokens[cycle, default: 0] += tokens }
 
-            for sample in summary.quotaSamples.values {
+            for sample in contribution.samples {
                 observeRateEvent(sample.event)
-                guard sample.event.timestamp >= timelineSince && sample.event.timestamp <= now else { continue }
+                guard sample.event.timestamp >= timelineSince else { continue }
                 guard let window = sample.event.weeklyWindow else { continue }
                 if isSparkModel(sample.model) {
                     guard window.resetsAt > now else { continue }
@@ -561,7 +551,8 @@ actor CodexUsageReader {
                 dirtyCachePaths.remove(path)
                 cacheManifestChanged = true
             } else {
-                accumulateUsage(summary, session: session, status: .deleted)
+                let deleted = project(summary, period: period, deleted: true)
+                accumulateUsage(deleted, projectPath: summary.project, session: session, status: .deleted)
             }
         }
         if failedFiles > 0 || malformedLines > 0 {
@@ -582,10 +573,67 @@ actor CodexUsageReader {
            files.allSatisfy({ fileCache[$0.path]?.fingerprint == scannedFingerprints[$0.path] }) {
             aggregateSnapshot = result
             aggregateFingerprints = scannedFingerprints
+            fileContributions = contributions
             aggregateDate = now
             aggregateQuotaSince = quotaSince
             nextProjectionChangeAt = nextProjectionChange
         }
+        return result
+    }
+
+    // Fold event-level detail into one contribution per file. Retain exact hour
+    // records for the UI but only one quota sample per reset and model.
+    private func project(_ summary: SessionSummary, period: ProjectionPeriod, deleted: Bool = false) -> FileContribution {
+        var result = FileContribution()
+        for (key, bucket) in summary.buckets where key.hour <= period.now {
+            aggregatedBucketCount += 1
+            let usage = bucket.usage
+            if key.hour >= period.sevenDaysAgo {
+                result.week.add(bucket, model: key.model)
+                result.daily[calendar.startOfDay(for: key.hour), default: 0] += usage.total
+                result.models[key.model, default: .empty].add(bucket)
+                result.weekUsage = result.weekUsage + usage
+            }
+            if key.hour >= period.startOfToday {
+                result.today.add(bucket, model: key.model)
+                result.todayUsage = result.todayUsage + usage
+            }
+            if key.hour >= period.thirtyDaysAgo {
+                result.month.add(bucket, model: key.model)
+                if deleted { result.deletedUsage = result.deletedUsage + usage }
+                if usage.total > 0 {
+                    result.records.append(UsageRecord(date: key.hour, project: summary.project, model: key.model, usage: usage))
+                }
+            }
+            if let monthInterval = period.monthInterval, monthInterval.contains(key.hour), !deleted || key.hour >= period.thirtyDaysAgo {
+                result.monthUsage = result.monthUsage + usage
+            }
+        }
+        guard !deleted else { return result }
+        aggregatedQuotaEntryCount += summary.quotaUsage.count + summary.quotaSamples.count
+        for (key, usage) in summary.quotaUsage where key.date >= period.quotaSince && !isSparkModel(key.model) {
+            if key.date > period.now {
+                result.noteFutureChange(at: key.date)
+            } else {
+                result.cycleTokens[key.cycle, default: 0] += usage.total
+            }
+        }
+        var latest: [QuotaSeriesKey: (order: Int, sample: QuotaSample)] = [:]
+        for (order, sample) in summary.quotaSamples.values.enumerated() {
+            let event = sample.event
+            guard event.timestamp >= period.quotaSince, let window = event.weeklyWindow else { continue }
+            guard event.timestamp <= period.now else {
+                result.noteFutureChange(at: event.timestamp)
+                continue
+            }
+            let cycle = QuotaCycleKey(limitID: event.rateLimitID, resetsAt: window.resetsAt)
+            let series = QuotaSeriesKey(cycle: cycle, model: sample.model)
+            if latest[series].map({ $0.sample.event.timestamp < event.timestamp }) ?? true {
+                latest[series] = (order, sample)
+            }
+        }
+        // Preserve the source iteration order for equal timestamps, including Spark's last-wins rule.
+        result.samples = latest.values.sorted { $0.order < $1.order }.map { $0.sample }
         return result
     }
 
@@ -1050,6 +1098,51 @@ private struct ProjectSessionIdentity {
     }
 }
 
+private struct ProjectionPeriod {
+    let now: Date
+    let quotaSince: Date
+    let startOfToday: Date
+    let sevenDaysAgo: Date
+    let thirtyDaysAgo: Date
+    let monthInterval: DateInterval?
+
+    init(now: Date, calendar: Calendar, quotaSince: Date) {
+        self.now = now
+        self.quotaSince = quotaSince
+        let start = calendar.startOfDay(for: now)
+        startOfToday = start
+        sevenDaysAgo = calendar.date(byAdding: .day, value: -6, to: start) ?? start
+        thirtyDaysAgo = calendar.date(byAdding: .day, value: -29, to: start) ?? start
+        monthInterval = calendar.dateInterval(of: .month, for: now)
+    }
+}
+
+/// In-memory only. The on-disk parser checkpoint remains independent of display time and account.
+private struct FileContribution {
+    var today = ProjectSessionRange()
+    var week = ProjectSessionRange()
+    var month = ProjectSessionRange()
+    var todayUsage = TokenUsage()
+    var weekUsage = TokenUsage()
+    var monthUsage = TokenUsage()
+    var deletedUsage = TokenUsage()
+    var records: [UsageRecord] = []
+    var daily: [Date: Int] = [:]
+    var models: [String: ModelAccumulator] = [:]
+    var cycleTokens: [QuotaCycleKey: Int] = [:]
+    var samples: [QuotaSample] = []
+    var nextChange: Date?
+
+    mutating func noteFutureChange(at date: Date) {
+        nextChange = min(nextChange ?? date, date)
+    }
+}
+
+private struct QuotaSeriesKey: Hashable {
+    let cycle: QuotaCycleKey
+    let model: String
+}
+
 private struct ProjectSessionRange {
     struct ModelTotal {
         var tokens: Int
@@ -1120,6 +1213,15 @@ private struct ModelAccumulator {
         timedTurns += bucket.timedTurns
         inputTokens += bucket.cacheInput
         cachedInputTokens += bucket.cachedInput
+    }
+
+    mutating func merge(_ other: Self) {
+        tokens += other.tokens
+        requests += other.requests
+        turnSeconds += other.turnSeconds
+        timedTurns += other.timedTurns
+        inputTokens += other.inputTokens
+        cachedInputTokens += other.cachedInputTokens
     }
 
     var cacheHitRate: Double? {

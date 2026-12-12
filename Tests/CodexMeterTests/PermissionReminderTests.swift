@@ -37,6 +37,87 @@ struct PermissionReminderTests {
         #expect(store.events.first?.status == .expired)
     }
 
+    @Test @MainActor
+    func disabledHistoryKeepsOnlyTransientRemindersAcrossAllActions() throws {
+        let suiteName = "PermissionReminderTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.set(0, forKey: PermissionPreferences.retentionHoursKey)
+        let file = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString).appendingPathComponent("events.json")
+        let store = PermissionStore(persistenceURL: file, defaults: defaults)
+        let now = Date.now
+        let event = makeEvent(id: "transient", receivedAt: now)
+        #expect(store.ingest(event, now: now) == .inserted)
+        #expect(!fileExists(file))
+        #expect(store.ingest(event, now: now.addingTimeInterval(1)) == .duplicate)
+        #expect(store.newCount == 1)
+        store.markSeen(event.id)
+        #expect(store.newCount == 0)
+        #expect(!fileExists(file))
+        #expect(store.ingest(event, now: now.addingTimeInterval(2)) == .duplicate)
+        let later = now.addingTimeInterval(33)
+        #expect(store.ingest(makeEvent(id: event.id, receivedAt: later), now: later) == .repeated)
+        store.dismiss(event.id)
+        #expect(store.newCount == 0)
+        #expect(!fileExists(file))
+        store.ingest(makeEvent(id: "second", receivedAt: later), now: later)
+        store.markAllSeen()
+        #expect(store.newCount == 0)
+        #expect(!fileExists(file))
+        store.clearHistory()
+        #expect(store.events.isEmpty)
+        #expect(!fileExists(file))
+    }
+
+    @Test @MainActor
+    func turningOffHistoryClearsTheFileAndReenablingDoesNotBackfill() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PermissionReminderTests.\(UUID().uuidString)"))
+        let file = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString).appendingPathComponent("events.json")
+        let store = PermissionStore(persistenceURL: file, defaults: defaults)
+        let now = Date.now
+        func savedIDs() throws -> [String] {
+            try JSONDecoder().decode([CodexPermissionEvent].self, from: Data(contentsOf: file)).map(\.eventId)
+        }
+        store.ingest(makeEvent(id: "before", receivedAt: now), now: now)
+        #expect(try savedIDs() == ["before"])
+        defaults.set(0, forKey: PermissionPreferences.retentionHoursKey)
+        store.expireAndPrune(now: now)
+        #expect(try savedIDs().isEmpty)
+        store.ingest(makeEvent(id: "private", receivedAt: now), now: now)
+        #expect(try savedIDs().isEmpty)
+        #expect(PermissionStore(persistenceURL: file, defaults: defaults).events.isEmpty)
+        defaults.set(24, forKey: PermissionPreferences.retentionHoursKey)
+        // An action may arrive before the settings observer runs.
+        store.markSeen("private")
+        #expect(try savedIDs().isEmpty)
+        store.ingest(makeEvent(id: "after", receivedAt: now), now: now)
+        #expect(try savedIDs() == ["after"])
+        store.markAllSeen()
+        #expect(try savedIDs() == ["after"])
+    }
+
+    @Test @MainActor
+    func disabledHistorySkipsRestorationAndIsolatesDirectoryChanges() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PermissionReminderTests.\(UUID().uuidString)"))
+        let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
+        let first = root.appendingPathComponent("first/events.json")
+        let second = root.appendingPathComponent("second/events.json")
+        let now = Date.now
+        let previous = PermissionStore(persistenceURL: first, defaults: defaults)
+        previous.ingest(makeEvent(id: "saved", receivedAt: now), now: now)
+        defaults.set(0, forKey: PermissionPreferences.retentionHoursKey)
+        let store = PermissionStore(persistenceURL: first, defaults: defaults)
+        #expect(store.events.isEmpty)
+        #expect(try Data(contentsOf: first) == Data("[]".utf8))
+        store.ingest(makeEvent(id: "local", receivedAt: now), now: now)
+        store.configure(persistenceURL: second)
+        #expect(store.events.isEmpty)
+        #expect(!fileExists(second))
+        defaults.set(24, forKey: PermissionPreferences.retentionHoursKey)
+        store.ingest(makeEvent(id: "local", receivedAt: now), now: now)
+        #expect(try JSONDecoder().decode([CodexPermissionEvent].self, from: Data(contentsOf: second)).map(\.eventId) == ["local"])
+        #expect(try Data(contentsOf: first) == Data("[]".utf8))
+    }
+
     @Test
     func installerMergesAndUninstallsOnlyOwnedHandler() throws {
         let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
