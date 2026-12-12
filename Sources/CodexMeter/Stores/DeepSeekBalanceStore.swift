@@ -4,7 +4,6 @@ import CryptoKit
 
 @MainActor @Observable
 final class DeepSeekBalanceStore {
-    static let shared = DeepSeekBalanceStore()
     private(set) var snapshot: DeepSeekBalanceSnapshot?
     private(set) var isRefreshing = false
     private(set) var hasCredential = false
@@ -90,7 +89,7 @@ final class DeepSeekBalanceStore {
         errorMessage = DeepSeekBalanceError.safe(error).localizedDescription
     }
 
-    private func invalidate() {
+    func invalidate() {
         task?.cancel()
         task = nil
         generation = UUID()

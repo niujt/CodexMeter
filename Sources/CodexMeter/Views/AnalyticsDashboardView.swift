@@ -5,6 +5,7 @@ struct AnalyticsDashboardView: View {
     let store: UsageStore
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var focusedAccount: UUID?
     @State private var selectedSection: String? = "健康报告"
     @State private var projectPathStore = ProjectPathStore()
     @State private var viewState = DashboardViewState()
@@ -116,7 +117,11 @@ struct AnalyticsDashboardView: View {
                 measuredVelocity: store.measuredVelocity?.percentPerHour,
                 quotaMessage: store.quotaWaitingMessage,
                 chooseFolder: { store.chooseCodexFolder() },
-                retry: { Task { await store.refresh(userInitiated: true) } }
+                retry: { Task { await store.refresh(userInitiated: true) } },
+                showAPIAccount: { id in
+                    focusedAccount = id
+                    selectedSection = "API 用量与费用"
+                }
             )
             .padding(28)
             .frame(maxWidth: 1_100, alignment: .leading)
@@ -135,9 +140,9 @@ struct AnalyticsDashboardView: View {
         case "历史记录":
             HistoryRecordsView(store: store, viewState: viewState)
         case "API 用量与费用":
-            APIBillingView()
+            APIAccountsView(focusedAccount: focusedAccount)
         case "DeepSeek 余额":
-            DeepSeekBalanceView()
+            APIAccountsView(provider: .deepSeek)
         default:
             FeaturePlaceholderView(section: selectedSection ?? "健康报告")
                 .frame(minHeight: 500)

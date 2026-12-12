@@ -276,8 +276,7 @@ struct APIBillingTests {
                                  to: root.appendingPathComponent("\(state)-\(dark ? "dark" : "light").png"))
             }
         }
-        let settingsStore = APIBillingStore(readKey: { nil }, writeKey: { _ in })
-        let settings = APIBillingSettingsView(billing: settingsStore).frame(width: 520, height: 440)
+        let settings = try syntheticAPISettings(.openAI).frame(width: 520, height: 440)
             .environment(\.locale, Locale(identifier: "zh_CN"))
         try await render(settings, size: .init(width: 520, height: 440), dark: false,
                          to: root.appendingPathComponent("settings-light.png"))

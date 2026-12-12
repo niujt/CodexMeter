@@ -4,7 +4,6 @@ import CryptoKit
 
 @MainActor @Observable
 final class APIBillingStore {
-    static let shared = APIBillingStore()
     private(set) var snapshot: APIBillingSnapshot?
     private(set) var isRefreshing = false
     private(set) var hasCredential = false
@@ -84,7 +83,7 @@ final class APIBillingStore {
         return key
     }
 
-    private func invalidate() {
+    func invalidate() {
         task?.cancel()
         task = nil
         generation = UUID()

@@ -9,6 +9,7 @@ struct DashboardContent: View {
     let quotaMessage: String
     let chooseFolder: () -> Void
     var retry: (() -> Void)? = nil
+    var showAPIAccount: ((UUID) -> Void)? = nil
 
     private var rate: RateWindow? { snapshot.currentSevenDayRate() }
     private var health: QuotaHealth {
@@ -61,6 +62,9 @@ struct DashboardContent: View {
 
             DashboardPanel {
                 TokenUsageBreakdownView(usage: breakdownUsage, title: "Token 构成", selectedRange: $tokenRange)
+            }
+            if let showAPIAccount {
+                APIOverview(accounts: .shared, showDetails: showAPIAccount)
             }
             DashboardPanel { DeviceUsageSummary(snapshot: snapshot) }
             DashboardPanel { UsageTrendCard(snapshot: snapshot) }

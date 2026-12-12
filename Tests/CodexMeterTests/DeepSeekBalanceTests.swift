@@ -216,18 +216,13 @@ struct DeepSeekBalanceTests {
             }
         }
         for dark in [false, true] {
-            let store = DeepSeekBalanceStore(readKey: { nil }, writeKey: { _ in })
-            let view = DeepSeekSettingsView(balance: store).frame(width: 520, height: 440)
+            let view = try syntheticAPISettings(.deepSeek).frame(width: 520, height: 440)
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .environment(\.colorScheme, dark ? .dark : .light)
             try await render(view, size: .init(width: 520, height: 440), dark: dark,
                              to: root.appendingPathComponent("settings-\(dark ? "dark" : "light").png"))
         }
-        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.DeepSeekSettings." + UUID().uuidString))
-        defaults.set("deepseek", forKey: APISettingsView.providerKey)
-        let settings = APISettingsView(openAI: APIBillingStore(readKey: { nil }, writeKey: { _ in }),
-                                       deepSeek: DeepSeekBalanceStore(readKey: { nil }, writeKey: { _ in }))
-            .defaultAppStorage(defaults)
+        let settings = try syntheticAPISettings(.grok)
             .frame(width: 520, height: 440)
             .background(DashboardPalette.canvas)
             .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.ink)
