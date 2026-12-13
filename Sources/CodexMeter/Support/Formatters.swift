@@ -56,6 +56,18 @@ enum UsageFormatters {
         return "\(minutes / 60)小时\(minutes % 60)分"
     }
 
+    static func menuRunway(_ runway: QuotaRunway, now: Date, resetsAt: Date,
+                           timeZone: TimeZone = .current) -> String {
+        guard case let .estimated(hours, beforeReset) = runway else { return runway.summary }
+        let end = beforeReset ? now.addingTimeInterval(hours * 3_600) : resetsAt
+        let days = duration(hours: end.timeIntervalSince(now) / 3_600, unit: .days)
+        let time = end.formatted(.verbatim(
+            "\(weekday: .abbreviated) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: Locale(identifier: "zh_CN"), timeZone: timeZone, calendar: Calendar(identifier: .gregorian)
+        ))
+        return "预计可用到\(time)\(beforeReset ? "" : " 重置") · \(days)"
+    }
+
     static func turnDuration(seconds: Double) -> String {
         if seconds >= 60 {
             return "\(Int((seconds / 60).rounded()))分"

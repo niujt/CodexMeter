@@ -45,4 +45,28 @@ struct UsagePresentationTests {
         #expect(UsageFormatters.duration(hours: .infinity, unit: .hours) == "暂无估算")
         #expect(UsageFormatters.duration(hours: -.infinity, unit: .days) == "暂无估算")
     }
+
+    @Test func menuRunwayUsesUnroundedHoursAcrossWeeksAndStopsAtReset() throws {
+        let zone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let now = Date(timeIntervalSince1970: 1_797_054_420) // 周六 13:47
+        let reset = now.addingTimeInterval(6 * 86_400)
+        let forecast = QuotaRunway.estimated(hours: 97.7, beforeReset: true)
+        let days = UsageFormatters.duration(hours: 97.7, unit: .days)
+        #expect(UsageFormatters.menuRunway(forecast, now: now, resetsAt: reset, timeZone: zone)
+                == "预计可用到周三 15:29 · \(days)")
+        let sufficient = QuotaRunway.estimated(hours: 200, beforeReset: false)
+        #expect(UsageFormatters.menuRunway(sufficient, now: now, resetsAt: reset, timeZone: zone)
+                == "预计可用到周五 13:47 重置 · 6 天")
+    }
+
+    @Test func menuRunwayHandlesMidnightAndMissingEstimates() {
+        let now = Date(timeIntervalSince1970: 86_340) // 周四 23:59 UTC
+        let reset = now.addingTimeInterval(3_600)
+        let short = QuotaRunway.estimated(hours: 0.1, beforeReset: true)
+        #expect(UsageFormatters.menuRunway(short, now: now, resetsAt: reset, timeZone: .gmt)
+                == "预计可用到周五 00:05 · 不足 0.01 天")
+        for state in [QuotaRunway.waiting, .insufficient, .depleted] {
+            #expect(UsageFormatters.menuRunway(state, now: now, resetsAt: reset) == state.summary)
+        }
+    }
 }

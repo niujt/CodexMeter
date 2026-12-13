@@ -260,12 +260,13 @@ private struct HealthMenuPopover: View {
                 sampledAt: store.snapshot.mainRateSampledAt, numberSize: 32,
                 secondaryInk: DashboardPalette.popoverSecondaryInk, showsResetTime: true, compactMetadata: true
             )
-            if store.snapshot.sevenDayRate?.windowMinutes == 10_080 {
-                let runway = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour)
-                Label(runway.summary, systemImage: "clock")
+            if let rate = store.snapshot.sevenDayRate, rate.windowMinutes == 10_080 {
+                let now = Date.now
+                let runway = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
+                Label(UsageFormatters.menuRunway(runway, now: now, resetsAt: rate.resetsAt), systemImage: "clock")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(DashboardPalette.popoverSecondaryInk)
-                    .help("按近期额度消耗速度或当前周期的平均速度估算。")
+                    .help("\(runway.summary)。按近期额度消耗速度或当前周期的平均速度估算。")
             }
             if let spark = store.snapshot.sparkRate {
                 QuotaSampleView(
