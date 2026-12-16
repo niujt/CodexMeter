@@ -78,3 +78,43 @@ struct APIBillingSnapshot: Sendable {
         return calendar.dateInterval(of: .day, for: date)!.end
     }
 }
+
+struct OpenAIBudget: Equatable, Sendable {
+    let amount: Decimal
+    let day: Int
+    static let standard = Self(amount: 100, day: 20)
+
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    func interval(at date: Date) -> DateInterval {
+        let calendar = Self.utc
+        let month = APIBillingSnapshot.monthStart(at: date)
+        func boundary(_ offset: Int) -> Date {
+            let first = calendar.date(byAdding: .month, value: offset, to: month)!
+            let days = calendar.range(of: .day, in: .month, for: first)!.count
+            return calendar.date(byAdding: .day, value: min(day, days) - 1, to: first)!
+        }
+        let offset = date < boundary(0) ? -1 : 0
+        return DateInterval(start: boundary(offset), end: boundary(offset + 1))
+    }
+
+    func resetText(at date: Date) -> String {
+        let end = interval(at: date).end
+        let parts = Self.utc.dateComponents([.month, .day], from: end)
+        let days = Self.utc.dateComponents([.day], from: Self.utc.startOfDay(for: date), to: end).day!
+        return "\(parts.month!)月\(parts.day!)日重置 · 剩余\(days)天"
+    }
+
+    func summary(spent: Decimal) -> String {
+        func money(_ value: Decimal) -> String {
+            value.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
+        }
+        let percent = (spent / amount * 100).formatted(.number.precision(.fractionLength(0...2)))
+        let balance = spent > amount ? "超额 " + money(spent - amount) : "预计剩余 " + money(amount - spent)
+        return "\(balance) / \(money(amount))\n已用 \(money(spent)) · \(percent)%"
+    }
+}

@@ -263,10 +263,8 @@ private struct HealthMenuPopover: View {
             if let rate = store.snapshot.sevenDayRate, rate.windowMinutes == 10_080 {
                 let now = Date.now
                 let runway = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
-                Label(UsageFormatters.menuRunway(runway, now: now, resetsAt: rate.resetsAt), systemImage: "clock")
-                    .font(.caption.weight(.medium))
+                RunwayLabel(runway: runway, now: now, reset: rate.resetsAt)
                     .foregroundStyle(DashboardPalette.popoverSecondaryInk)
-                    .help("\(runway.summary)。按近期额度消耗速度或当前周期的平均速度估算。")
             }
             if let spark = store.snapshot.sparkRate {
                 QuotaSampleView(
@@ -598,6 +596,32 @@ private struct TokenBreakdownView: View {
     }
 }
 
+struct RunwayLabel: View {
+    let runway: QuotaRunway
+    let now: Date
+    let reset: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if case let .estimated(hours, _) = runway {
+                let projection = RunwayProjection(hours: hours, now: now, reset: reset)
+                Label("预计可用 \(RunwayProjection.days(hours))（每天 \(RunwayProjection.dailyHours) 小时）", systemImage: "clock")
+                Label {
+                    Text(projection.status(now: now, reset: reset))
+                } icon: {
+                    Image(systemName: projection.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(projection.sufficient ? Color.green : Color.orange)
+                }
+            } else {
+                Label(runway.summary, systemImage: "clock")
+            }
+        }
+        .font(.caption.weight(.medium))
+        .fixedSize(horizontal: false, vertical: true)
+        .help(runway.hours.map { "剩余 " + UsageFormatters.duration(hours: $0) + "，按距重置的实际时长折算每天 10 小时的用量。" } ?? runway.summary)
+    }
+}
+
 private struct PredictionView: View {
     let window: RateWindow
     let velocity: RateVelocity?
@@ -618,8 +642,14 @@ private struct PredictionView: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 110)
             }
             Text(remaining.map { "预计还能使用 \(UsageFormatters.duration(hours: $0, unit: ForecastDurationUnit(rawValue: durationUnit) ?? .hours))" } ?? "样本不足，暂不预测")
-            Text((remaining ?? .infinity) < resetHours ? "可能在重置前耗尽" : "预计可支撑到重置")
-                .foregroundStyle(DashboardPalette.ink)
+            if remaining != nil {
+                Text(UsageFormatters.forecastDayHint).font(.caption2)
+            }
+            if let remaining {
+                let now = Date.now
+                Text(RunwayProjection(hours: remaining, now: now, reset: window.resetsAt).status(now: now, reset: window.resetsAt))
+                    .foregroundStyle(DashboardPalette.ink)
+            }
             Text(velocity.map { "按近 \($0.description) 小时额度变化加权估算" } ?? "样本不足，使用额度周期平均速度估算")
                 .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
         }.font(.caption)

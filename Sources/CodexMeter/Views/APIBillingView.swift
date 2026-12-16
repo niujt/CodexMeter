@@ -36,12 +36,12 @@ struct APIBillingView: View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top) {
                 if let accountName {
-                    APIAccountHeading(name: accountName, provider: "OpenAI · 本月用量与费用（UTC）",
+                    APIAccountHeading(name: accountName, provider: "OpenAI · 用量与费用（UTC）",
                                       isActive: isActive, onActivate: onActivate)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("API 用量与费用").font(.title2.weight(.semibold))
-                        Text("OpenAI 官方组织数据 · 本月按 UTC 统计")
+                        Text("OpenAI 官方组织数据 · 按 UTC 统计")
                             .font(.subheadline).foregroundStyle(DashboardPalette.secondaryInk)
                     }
                     Spacer()
@@ -58,7 +58,8 @@ struct APIBillingView: View {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout)
             }
 
-            if let snapshot = billing.snapshot {
+            OpenAIBudgetPanel(billing: billing).id(ObjectIdentifier(billing))
+            if let snapshot = billing.snapshot, snapshot.periodStart == APIBillingSnapshot.monthStart(at: .now) {
                 summary(snapshot)
                 if !snapshot.warnings.isEmpty {
                     DashboardPanel {
@@ -71,7 +72,7 @@ struct APIBillingView: View {
                         }
                     }
                 }
-                Text("统计区间：\(utcDate(snapshot.periodStart)) 至 \(utcDate(snapshot.checkedAt)) UTC。费用与用量可能存在统计延迟。")
+                Text("自然月统计区间：\(utcDate(snapshot.periodStart)) 至 \(utcDate(snapshot.checkedAt)) UTC。费用与用量可能存在统计延迟。")
                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             } else if accountName != nil && !billing.hasCredential && billing.errorMessage == nil {
                 Label("未配置 OpenAI Admin API Key", systemImage: "key").font(.callout)
@@ -164,5 +165,64 @@ struct APIBillingView: View {
         var style = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute()
         style.timeZone = TimeZone(secondsFromGMT: 0)!
         return date.formatted(style)
+    }
+}
+
+private struct OpenAIBudgetPanel: View {
+    let billing: APIBillingStore
+    @State private var day: Int
+    @State private var amount: String
+
+    init(billing: APIBillingStore) {
+        self.billing = billing
+        let plan = billing.budget ?? .standard
+        _day = State(initialValue: plan.day)
+        _amount = State(initialValue: NSDecimalNumber(decimal: plan.amount).stringValue)
+    }
+
+    private var draft: OpenAIBudget? {
+        guard amount.wholeMatch(of: /[0-9]{1,9}(\.[0-9]{1,2})?/) != nil,
+              let number = Decimal(string: amount, locale: Locale(identifier: "en_US_POSIX")), number > 0 else { return nil }
+        return OpenAIBudget(amount: number, day: day)
+    }
+
+    var body: some View {
+        DashboardPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("周期预算").font(.headline)
+                HStack {
+                    Text("额度 (USD)")
+                    TextField("100", text: $amount).frame(width: 92)
+                    Picker("每月重置日", selection: $day) {
+                        ForEach(1...31, id: \.self) { Text("\($0) 日").tag($0) }
+                    }.fixedSize()
+                    Button("应用") {
+                        guard let draft else { return }
+                        billing.setBudget(draft)
+                        Task { await billing.refresh() }
+                    }.disabled(draft == nil || draft == billing.budget)
+                }
+                if draft == nil { Text("请输入正数，最多两位小数。").foregroundStyle(.orange) }
+                if let budget = billing.budget {
+                    let now = Date.now
+                    let cycle = billing.currentCycle(at: now)
+                    Text(budget.resetText(at: now) + " · UTC 00:00")
+                    if let spent = cycle?.costs.value?.usd {
+                        Text(budget.summary(spent: spent)).font(.title3).monospacedDigit()
+                    } else {
+                        Text("周期消费和剩余额度暂不可用")
+                    }
+                    if let usage = cycle?.usage.value {
+                        Text("本周期 \((Decimal(usage.input) + Decimal(usage.output)).formatted()) Token · \(usage.requests.formatted()) 次请求").monospacedDigit()
+                    }
+                    if let cycle {
+                        ForEach(cycle.warnings, id: \.self) { Text($0).foregroundStyle(.orange) }
+                        Text("统计自 " + cycle.periodStart.formatted(.iso8601.year().month().day()) + " UTC · 剩余按额度减组织消费估算，实际余额以官网为准。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text("按 UTC 零点重置，短月取当月最后一天。设置仅在本机生效。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

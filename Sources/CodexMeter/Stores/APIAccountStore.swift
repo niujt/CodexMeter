@@ -60,7 +60,10 @@ enum APIAccountSession: Sendable {
         let read = { try credentials.read(slot) }
         let write: (String) throws -> Void = { try credentials.write(slot, $0) }
         switch account.provider {
-        case .openAI: self = .openAI(APIBillingStore(readKey: read, writeKey: write))
+        case .openAI:
+            self = .openAI(APIBillingStore(accountID: account.id,
+                defaultBudget: account.usesOriginalSlot || account.name == "默认账户" ? .standard : nil,
+                readKey: read, writeKey: write))
         case .deepSeek: self = .deepSeek(DeepSeekBalanceStore(readKey: read, writeKey: write))
         case .grok: self = .grok(GrokBalanceStore(teamID: account.teamID ?? "", readKey: read))
         }

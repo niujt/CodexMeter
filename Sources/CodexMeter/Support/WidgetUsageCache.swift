@@ -41,6 +41,44 @@ struct QuotaSampleState {
     }
 }
 
+struct RunwayProjection {
+    static let dailyHours = 10
+    let hours: Double
+    let margin: Double
+
+    static func requiredHours(until reset: Date, from now: Date) -> Double {
+        max(0, reset.timeIntervalSince(now)) / 86_400 * Double(dailyHours)
+    }
+
+    init(hours: Double, now: Date, reset: Date) {
+        self.hours = hours
+        margin = hours - Self.requiredHours(until: reset, from: now)
+    }
+
+    var sufficient: Bool { margin >= 0 }
+    static func days(_ hours: Double) -> String {
+        let days = hours / Double(dailyHours)
+        if days > 0 && days < 0.01 { return "不足 0.01 天" }
+        return "\(days.formatted(.number.precision(.fractionLength(0...2)))) 天"
+    }
+
+    var difference: String {
+        if margin == 0 { return "刚好够用" }
+        let amount = abs(margin) < 0.1 ? "不足 0.1" : abs(margin).formatted(.number.precision(.fractionLength(0...1)))
+        return (sufficient ? "富余 " : "缺少 ") + amount + " 小时"
+    }
+
+    func status(now: Date, reset: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = timeZone
+        let weekday = reset.formatted(.verbatim("\(weekday: .abbreviated)", locale: Locale(identifier: "zh_CN"),
+                                               timeZone: timeZone, calendar: calendar))
+        let day = calendar.isDate(now, inSameDayAs: reset) ? "今天" :
+            (calendar.isDate(now, equalTo: reset, toGranularity: .weekOfYear) ? weekday : "下" + weekday)
+        return (sufficient ? "可撑到" : "预计撑不到") + day + "重置 · " + difference
+    }
+}
+
 enum QuotaRunway: Equatable {
     case waiting, insufficient, depleted, estimated(hours: Double, beforeReset: Bool)
 
@@ -73,7 +111,7 @@ enum QuotaRunway: Equatable {
         }
         let hours = (100 - used) / speed
         guard hours.isFinite else { return .insufficient }
-        return .estimated(hours: hours, beforeReset: hours < reset.timeIntervalSince(sample.now) / 3_600)
+        return .estimated(hours: hours, beforeReset: hours < RunwayProjection.requiredHours(until: reset, from: sample.now))
     }
 
     static func velocity(usedPercent: Double, windowMinutes: Int, resetsAt: Date,

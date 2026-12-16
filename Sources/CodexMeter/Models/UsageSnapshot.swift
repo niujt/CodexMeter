@@ -235,7 +235,7 @@ enum QuotaHealth: Equatable {
         let remaining = max(0, 100 - rate.usedPercent)
         if remaining < 20 { return .critical }
         guard let speed = percentPerHour, speed.isFinite, speed > 0 else { return .insufficient }
-        if remaining / speed < rate.resetsAt.timeIntervalSince(now) / 3_600 || remaining < 50 { return .watch }
+        if remaining / speed < (rate.windowMinutes == 10_080 ? RunwayProjection.requiredHours(until: rate.resetsAt, from: now) : rate.resetsAt.timeIntervalSince(now) / 3_600) || remaining < 50 { return .watch }
         return .healthy
     }
 

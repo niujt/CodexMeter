@@ -41,9 +41,9 @@ actor OpenAIBillingClient {
         return request
     }
 
-    func load(key: String, now: Date = .now) async throws -> APIBillingSnapshot {
+    func load(key: String, now: Date = .now, cycleStart: Date? = nil) async throws -> APIBillingSnapshot {
         guard APIKeychain.isValid(key) else { throw APIBillingError.invalidKey }
-        let start = APIBillingSnapshot.monthStart(at: now)
+        let start = cycleStart ?? APIBillingSnapshot.monthStart(at: now)
         let end = APIBillingSnapshot.queryEnd(at: now)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -80,6 +80,11 @@ actor OpenAIBillingClient {
             return totals
         }
         try Task.checkCancellation()
+        // The organization spend limit applies only to the calendar month.
+        if cycleStart != nil {
+            return APIBillingSnapshot(periodStart: start, checkedAt: now, costs: costs, usage: usage,
+                                      spendLimit: .available(.notConfigured))
+        }
         let limit: APIBillingResult<APISpendLimitState> = await result {
             let (data, status) = try await self.send(.limit, key: key, start: start, end: now, session: session)
             if status == 404, Self.isUnconfiguredLimit(data) { return .notConfigured }

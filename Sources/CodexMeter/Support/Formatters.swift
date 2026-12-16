@@ -44,12 +44,14 @@ enum UsageFormatters {
         return "\(minutes)分钟"
     }
 
+    // Usage days are an hours-equivalent, independent of the wall-clock reset.
+    static let forecastHoursPerDay = RunwayProjection.dailyHours
+    static let forecastDayHint = "每天按 \(forecastHoursPerDay) 小时折算"
+
     static func duration(hours: Double, unit: ForecastDurationUnit = .hours) -> String {
         guard hours.isFinite, hours >= 0 else { return "暂无估算" }
         if unit == .days {
-            let days = hours / 24
-            if days > 0 && days < 0.01 { return "不足 0.01 天" }
-            return "\(days.formatted(.number.precision(.fractionLength(0...2)))) 天"
+            return RunwayProjection.days(hours)
         }
         guard hours < Double(Int.max / 60) else { return "超出可显示范围" }
         let minutes = max(0, Int(hours * 60))
@@ -58,14 +60,10 @@ enum UsageFormatters {
 
     static func menuRunway(_ runway: QuotaRunway, now: Date, resetsAt: Date,
                            timeZone: TimeZone = .current) -> String {
-        guard case let .estimated(hours, beforeReset) = runway else { return runway.summary }
-        let end = beforeReset ? now.addingTimeInterval(hours * 3_600) : resetsAt
-        let days = duration(hours: end.timeIntervalSince(now) / 3_600, unit: .days)
-        let time = end.formatted(.verbatim(
-            "\(weekday: .abbreviated) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-            locale: Locale(identifier: "zh_CN"), timeZone: timeZone, calendar: Calendar(identifier: .gregorian)
-        ))
-        return "预计可用到\(time)\(beforeReset ? "" : " 重置") · \(days)"
+        guard case let .estimated(hours, _) = runway else { return runway.summary }
+        let projection = RunwayProjection(hours: hours, now: now, reset: resetsAt)
+        return "预计可用 \(RunwayProjection.days(hours))（每天 \(forecastHoursPerDay) 小时）\n"
+            + projection.status(now: now, reset: resetsAt, timeZone: timeZone)
     }
 
     static func turnDuration(seconds: Double) -> String {

@@ -100,7 +100,7 @@ struct CodexMeterWidgetView: View {
                 statusIcon(quota)
             }
             Spacer(minLength: 4)
-            quotaRing(quota, size: incomplete ? 64 : 72)
+            quotaRing(quota, size: incomplete ? 52 : 62)
             Spacer(minLength: 4)
             VStack(spacing: 2) {
                 quotaDetails(quota)
@@ -126,7 +126,7 @@ struct CodexMeterWidgetView: View {
                 }
                 .lineLimit(1).minimumScaleFactor(0.85)
 
-                quotaRing(quota, size: status == .recorded || status == .low ? 66 : 72)
+                quotaRing(quota, size: status == .recorded || status == .low ? 58 : 72)
 
                 VStack(spacing: 2) {
                     quotaDetails(quota)
@@ -144,7 +144,7 @@ struct CodexMeterWidgetView: View {
                 }
 
                 if incomplete || usage.hasCurrentTokenTotals(at: entry.date) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         metric("今天", incomplete ? nil : usage.todayTokens)
                         metric("近 7 天", incomplete ? nil : usage.weekTokens)
                         metric("本月", incomplete ? nil : usage.monthTokens)
@@ -195,7 +195,14 @@ struct CodexMeterWidgetView: View {
                     .lineLimit(1).minimumScaleFactor(0.85)
                     .help("\(quota.sample.description)\(quota.status == .stale ? " · 打开主应用更新" : "")")
             }
-            if quota.runway != .waiting {
+            if case let .estimated(hours, _) = quota.runway, let reset = quota.sample.resetsAt {
+                let estimate = RunwayProjection(hours: hours, now: entry.date, reset: reset)
+                Text(RunwayProjection.days(hours) + " · 每天 10 小时")
+                    .lineLimit(1).minimumScaleFactor(0.78)
+                Text((estimate.sufficient ? "够用 · " : "不足 · ") + estimate.difference)
+                    .foregroundStyle(estimate.sufficient ? DashboardPalette.quotaColor(.green) : DashboardPalette.quotaColor(.yellow))
+                    .fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.78)
+            } else if quota.runway != .waiting {
                 Text(quota.runway.summary)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.primary)
@@ -299,8 +306,9 @@ struct CodexMeterWidgetView: View {
         return VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
             Text(value.map { compact($0) } ?? "—")
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

@@ -5,7 +5,7 @@ struct DesktopWidgetView: View {
     let dismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Label("Codex Health", systemImage: "gauge.with.dots.needle.33percent")
                     .font(.headline)
@@ -28,6 +28,16 @@ struct DesktopWidgetView: View {
             QuotaSampleView(title: "7 天剩余额度", window: store.snapshot.sevenDayRate,
                             sampledAt: store.snapshot.mainRateSampledAt, numberSize: 28,
                             showsResetTime: true, compactMetadata: true)
+
+            if let rate = store.snapshot.sevenDayRate {
+                let now = Date.now
+                let forecast = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
+                if case let .estimated(hours, _) = forecast {
+                    let estimate = RunwayProjection(hours: hours, now: now, reset: rate.resetsAt)
+                    Text(RunwayProjection.days(hours) + "（每天 10 小时）· " + estimate.difference)
+                        .font(.caption).lineLimit(1).minimumScaleFactor(0.82)
+                }
+            }
 
             if store.snapshot.contextWindow > 0 {
                 HStack {

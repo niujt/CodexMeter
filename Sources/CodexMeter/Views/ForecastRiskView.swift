@@ -38,8 +38,17 @@ struct ForecastRiskView: View {
                             }
                             Text(runway.hours.map { UsageFormatters.duration(hours: $0, unit: ForecastDurationUnit(rawValue: durationUnit) ?? .hours) } ?? "—")
                                 .font(.system(size: 32, weight: .medium)).foregroundStyle(color)
-                            Text(runway.summary)
-                                .foregroundStyle(DashboardPalette.ink)
+                            if let hours = runway.hours {
+                                let other: ForecastDurationUnit = durationUnit == ForecastDurationUnit.days.rawValue ? .hours : .days
+                                Text("约 " + UsageFormatters.duration(hours: hours, unit: other) + " · " + UsageFormatters.forecastDayHint)
+                                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                            }
+                            if case let .estimated(hours, _) = runway {
+                                let now = Date.now
+                                Text(RunwayProjection(hours: hours, now: now, reset: rate.resetsAt).status(now: now, reset: rate.resetsAt))
+                            } else {
+                                Text(runway.summary)
+                            }
                             Text("当前平均消耗 \(hourlyRate.map { String(format: "%.2f%% / 小时", $0) } ?? "—")").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
                     }.frame(maxWidth: .infinity)

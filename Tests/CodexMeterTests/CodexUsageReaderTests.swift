@@ -601,7 +601,8 @@ struct UsageOptimizationTests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         func rate(_ used: Double) -> RateWindow { RateWindow(usedPercent: used, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(3_600)) }
         #expect(QuotaHealth.evaluate(rate: rate(90), percentPerHour: 1, now: now) == .critical)
-        #expect(QuotaHealth.evaluate(rate: rate(30), percentPerHour: 100, now: now) == .watch)
+        #expect(QuotaHealth.evaluate(rate: rate(30), percentPerHour: 100, now: now) == .healthy)
+        #expect(QuotaHealth.evaluate(rate: rate(30), percentPerHour: 200, now: now) == .watch)
         #expect(QuotaHealth.evaluate(rate: rate(30), percentPerHour: 1, now: now) == .healthy)
         #expect(QuotaHealth.evaluate(rate: rate(0), percentPerHour: nil, now: now) == .insufficient)
         #expect(QuotaHealth.evaluate(rate: rate(30), percentPerHour: 1, now: now.addingTimeInterval(3_601)) == .waiting)

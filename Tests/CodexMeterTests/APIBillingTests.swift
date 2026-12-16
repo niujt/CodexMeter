@@ -41,6 +41,47 @@ struct APIBillingTests {
         }
     }
 
+    @Test func resetBoundariesUTC() {
+        func date(_ day: String) -> Date { ISO8601DateFormatter().date(from: day + "T00:00:00Z")! }
+        let plan = OpenAIBudget.standard
+        let reset = date("2026-12-20")
+        #expect(plan.interval(at: reset.addingTimeInterval(-1)).start == date("2026-11-20"))
+        #expect(plan.interval(at: reset).start == reset)
+        #expect(plan.interval(at: reset).end == date("2027-01-20"))
+        #expect(plan.resetText(at: date("2026-12-15")) == "12月20日重置 · 剩余5天")
+        let last = OpenAIBudget(amount: 50, day: 31)
+        #expect(last.interval(at: date("2028-02-29")).end == date("2028-03-31"))
+        #expect(last.interval(at: date("2027-03-01")).start == date("2027-02-28"))
+        #expect(plan.summary(spent: 101).contains("超额 $1.00"))
+    }
+
+    @MainActor @Test func cycleAndMonthStaySeparate() async throws {
+        let date = ISO8601DateFormatter().date(from: "2026-12-15T00:00:00Z")!
+        let start = ISO8601DateFormatter().date(from: "2026-11-20T00:00:00Z")!
+        let client = OpenAIBillingClient(transport: { request in
+            let url = request.url!
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let cycle = items?.first(where: { $0.name == "start_time" })?.value == String(Int(start.timeIntervalSince1970))
+            if url.path.hasSuffix("spend_limit") { return (Self.limit(), 200) }
+            if url.path.hasSuffix("costs") { return (Self.page(Self.cost(cycle ? "80.22" : "64.81")), 200) }
+            return (Self.page(Self.usage(cycle ? 500 : 200)), 200)
+        })
+        let store = APIBillingStore(client: client, defaultBudget: .standard, readKey: { Self.key })
+        await store.refresh(now: date)
+        #expect(store.snapshot?.costs.value?.usd == Decimal(string: "64.81"))
+        #expect(store.cycle?.usage.value?.input == 500)
+        #expect(store.snapshot?.usage.value?.input == 200)
+        let value = try #require(APIAccountSummary(session: .openAI(store), now: date).value)
+        #expect(value.contains("$19.78"))
+        #expect(value.contains("80.22%"))
+        #expect(value.contains("520 Token"))
+        #expect(store.currentCycle(at: date.addingTimeInterval(5 * 86400)) == nil)
+        store.setBudget(.init(amount: 200, day: 1))
+        #expect(store.cycle == nil)
+        await store.refresh(now: date)
+        #expect(store.cycle?.costs.value?.usd == store.snapshot?.costs.value?.usd)
+    }
+
     @Test func paginatesCostsAndUsageWithoutRoundingOrDoubleCountingCachedInput() async throws {
         let pages = Pages()
         let client = OpenAIBillingClient(transport: { await pages.send($0) })
@@ -263,9 +304,15 @@ struct APIBillingTests {
                 }
                 if request.url!.path.hasSuffix("costs") { return (Self.page(Self.cost("8.12")), 200) }
                 return (Self.page(Self.usage(29_257_495, output: 63_885, cached: 25_000_000)), 200)
-            }), readKey: { state == "unconfigured" ? nil : Self.key }, writeKey: { _ in })
+            }), defaultBudget: .standard, readKey: { state == "unconfigured" ? nil : Self.key }, writeKey: { _ in })
             await store.refresh()
             for dark in [false, true] {
+                if state == "configured" && !dark {
+                    let account = APIAccount(id: UUID(), provider: .openAI, name: "默认账户", usesOriginalSlot: true)
+                    let row = APIAccountRow(account: account, session: .openAI(store), compact: true).padding(16).frame(width: 320, height: 120).background(Color.white).foregroundStyle(.black)
+                    try await render(row, size: .init(width: 320, height: 120), dark: false,
+                                     to: root.appendingPathComponent("cycle-menu.png"))
+                }
                 let view = ScrollView { APIBillingView(billing: store) }
                     .frame(width: 860, height: 650)
                     .background(DashboardPalette.canvas)

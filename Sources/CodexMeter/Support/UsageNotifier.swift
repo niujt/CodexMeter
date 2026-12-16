@@ -77,11 +77,11 @@ enum UsageNotifier {
                 title: "Codex 额度即将重置", body: "7 天额度将在 30 分钟内重置。"))
         }
         if let velocity, velocity.percentPerHour.isFinite, velocity.percentPerHour > 0,
-           (100 - rate.usedPercent) / velocity.percentPerHour < rate.resetsAt.timeIntervalSince(now) / 3_600 {
+           (100 - rate.usedPercent) / velocity.percentPerHour < RunwayProjection.requiredHours(until: rate.resetsAt, from: now) {
             reminders.append(QuotaNotification(
                 identifier: "codexMeter.notified.exhaustion." + scope.id + "." + day,
                 title: "Codex 额度可能提前耗尽",
-                body: "按近 " + velocity.description + " 小时额度变化速度，预计将在重置前耗尽。"))
+                body: "按近 " + velocity.description + " 小时额度变化速度，每天使用 10 小时可能在重置前耗尽。"))
         }
         let threshold = defaults.object(forKey: "codexMeter.lowRateThreshold") as? Int ?? 20
         if remaining <= threshold {

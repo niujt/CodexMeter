@@ -84,7 +84,8 @@ struct UsageComparisonTests {
                 windowMinutes: minutes, measuredVelocity: speed
             )
         }
-        #expect(runway() == .estimated(hours: 2, beforeReset: true))
+        #expect(runway() == .estimated(hours: 2, beforeReset: false))
+        #expect(runway(speed: 20) == .estimated(hours: 1, beforeReset: true))
         #expect(runway(speed: 2) == .estimated(hours: 10, beforeReset: false))
         #expect(runway(sampledAgo: QuotaSampleState.lifetime) == .waiting)
         #expect(runway(minutes: 300) == .waiting)

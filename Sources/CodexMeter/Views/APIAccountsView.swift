@@ -11,6 +11,21 @@ struct APIAccountSummary {
     init(session: APIAccountSession, now: Date = .now) {
         switch session {
         case .openAI(let store):
+            if let budget = store.budget {
+                metric = "本周期 · UTC"
+                let cycle = store.currentCycle(at: now)
+                var lines = [String]()
+                if let spent = cycle?.costs.value?.usd {
+                    lines.append(budget.summary(spent: spent))
+                }
+                if let usage = cycle?.usage.value {
+                    lines.append((Decimal(usage.input) + Decimal(usage.output)).formatted() + " Token")
+                }
+                value = lines.isEmpty ? nil : (lines + [budget.resetText(at: now)]).joined(separator: "\n")
+                note = store.errorMessage ?? cycle?.warnings.first
+                checkedAt = cycle?.checkedAt
+                return
+            }
             metric = "本月用量"
             let current = store.snapshot.flatMap { $0.periodStart == APIBillingSnapshot.monthStart(at: now) ? $0 : nil }
             let tokens = current?.usage.value.map { (Decimal($0.input) + Decimal($0.output)).formatted() + " Token" }
