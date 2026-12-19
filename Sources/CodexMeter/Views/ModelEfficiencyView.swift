@@ -6,46 +6,59 @@ struct ModelEfficiencyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "模型与效率", subtitle: "有效轮次仅统计可配对的用户消息与最终回答；耗时为端到端时长。", store: store)
+            PageHeader(title: "模型与效率", subtitle: "仅统计能配对的用户消息与最终回答，耗时包含完整轮次。", store: store)
             if store.snapshot.topModels.isEmpty {
                 ContentUnavailableView("暂无模型样本", systemImage: "cpu")
                     .frame(maxWidth: .infinity, minHeight: 420)
             } else {
-                VStack(spacing: 12) {
-                    ForEach(store.snapshot.topModels, id: \.name) { model in
-                        DashboardCard {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack {
-                                    Image(systemName: "cpu.fill").foregroundStyle(DashboardPalette.ink)
-                                    Text(model.name).font(.headline).lineLimit(1)
-                                    Spacer()
-                                    Text("\(Int(Double(model.tokens) / Double(max(1, total)) * 100))% 占比")
-                                        .font(.callout.weight(.semibold)).foregroundStyle(DashboardPalette.ink)
-                                }
-                                ProgressView(value: Double(model.tokens), total: Double(max(1, total))).tint(DashboardPalette.progress)
-                                HStack {
-                                    ModelMetric(label: "Token", value: UsageFormatters.tokens(model.tokens))
-                                    ModelMetric(label: "有效轮次", value: "\(model.requests) 次")
-                                    ModelMetric(label: "平均轮次耗时", value: model.averageTurnSeconds.map { UsageFormatters.turnDuration(seconds: $0) } ?? "样本不足")
-                                    ModelMetric(label: "缓存命中率", value: model.cacheHitRate.map(UsageFormatters.percentage) ?? "样本不足")
-                                        .help("缓存命中率 = 缓存输入 / 全部输入。缓存输入仍消耗 Token，按缓存费率计费，不代表免费或等额减少订阅额度。")
-                                }
-                            }
-                        }
+                DashboardPanel {
+                    HStack(spacing: 24) {
+                        MetricRow("模型数", "\(store.snapshot.topModels.count)")
+                        Divider().frame(height: 34)
+                        MetricRow("合计 Token", UsageFormatters.tokens(total))
+                        Divider().frame(height: 34)
+                        MetricRow("有效轮次", store.snapshot.topModels.reduce(0) { $0 + $1.requests }.formatted())
                     }
                 }
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Text("模型").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Token").frame(width: 88, alignment: .trailing)
+                        Text("用量占比").frame(width: 150, alignment: .leading)
+                        Text("有效轮次").frame(width: 74, alignment: .trailing)
+                        Text("平均轮次耗时").frame(width: 112, alignment: .trailing)
+                        Text("缓存命中率").frame(width: 104, alignment: .trailing)
+                            .help("缓存命中率 = 缓存输入 / 全部输入。缓存仍消耗 Token，不能等额换算为订阅额度。")
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(DashboardPalette.secondaryInk)
+                    .padding(.vertical, 14)
+                    ForEach(store.snapshot.topModels, id: \.name) { model in
+                        FlatDivider()
+                        HStack(spacing: 12) {
+                            Text(model.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(model.name)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(UsageFormatters.tokens(model.tokens)).frame(width: 88, alignment: .trailing)
+                            HStack(spacing: 6) {
+                                ProgressView(value: Double(model.tokens), total: Double(max(1, total)))
+                                    .accessibilityLabel("Token 用量占比")
+                                Text(UsageFormatters.percentage(Double(model.tokens) / Double(max(1, total))))
+                                    .font(.caption).frame(width: 48, alignment: .trailing)
+                            }
+                            .frame(width: 150)
+                            Text(model.requests.formatted()).frame(width: 74, alignment: .trailing)
+                            Text(model.averageTurnSeconds.map { UsageFormatters.turnDuration(seconds: $0) } ?? "样本不足")
+                                .frame(width: 112, alignment: .trailing)
+                            Text(model.cacheHitRate.map(UsageFormatters.percentage) ?? "样本不足")
+                                .frame(width: 104, alignment: .trailing)
+                        }
+                        .monospacedDigit().font(.callout).padding(.vertical, 15)
+                    }
+                }
+                .padding(.horizontal, 18).dashboardSurface()
+                Label("缓存命中率按缓存输入占全部输入的比例计算，缓存输入仍计入 Token。", systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
         }
         .padding(28).frame(maxWidth: 1_100, alignment: .leading)
-    }
-}
-
-private struct ModelMetric: View {
-    let label: String; let value: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-            Text(value).font(.callout.weight(.semibold)).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

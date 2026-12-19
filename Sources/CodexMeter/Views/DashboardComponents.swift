@@ -1,18 +1,48 @@
 import SwiftUI
 
-struct PageHeader: View {
-    let title: String; let subtitle: String; let store: UsageStore
+struct DashboardTitle: View {
+    let title: String
+    let subtitle: String
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2.weight(.semibold))
-                Text(subtitle).font(.subheadline).foregroundStyle(DashboardPalette.secondaryInk)
-                if let error = store.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                }
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 25, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct StatusTip: View {
+    let text: String
+    let icon: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
+            Text(text).foregroundStyle(DashboardPalette.ink)
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(color.opacity(0.1), in: Capsule())
+        .fixedSize()
+    }
+}
+
+struct PageHeader: View {
+    let title: String
+    let subtitle: String
+    let store: UsageStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DashboardTitle(title: title, subtitle: subtitle)
+            if let error = store.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(DashboardPalette.quotaColor(.red))
+                    .textSelection(.enabled)
             }
-            Spacer()
         }
     }
 }
@@ -90,16 +120,7 @@ struct QuotaHealthBadge: View {
     let health: QuotaHealth
 
     var body: some View {
-        Label(health.title, systemImage: health.icon)
-            .font(.caption.weight(health == .critical || health == .watch ? .semibold : .regular))
-            .foregroundStyle(health.color)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(DashboardPalette.surface, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(health == .critical ? DashboardPalette.ink : DashboardPalette.divider,
-                                       style: StrokeStyle(lineWidth: health == .critical ? 1.5 : 1,
-                                                          dash: health == .waiting || health == .insufficient ? [3, 3] : []))
-            }
+        StatusTip(text: health.title, icon: health.icon, color: health.color)
             .help(health.detail)
             .accessibilityLabel("\(health.title)。\(health.detail)")
     }
@@ -126,12 +147,32 @@ struct TokenUsageBreakdownView: View {
                 Text("合计 \(UsageFormatters.tokens(usage.total))")
                     .font(.caption).monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
             }
-            HStack(alignment: .top, spacing: 24) {
-                MetricRow("非缓存输入", UsageFormatters.tokens(usage.uncachedInput))
-                MetricRow("缓存输入", UsageFormatters.tokens(usage.cachedInputPortion))
-                MetricRow("输出", UsageFormatters.tokens(usage.output))
+            let values = [usage.uncachedInput, usage.cachedInputPortion, max(0, usage.output)]
+            let names = ["非缓存输入", "缓存输入", "输出"]
+            let shades = [DashboardPalette.ink, DashboardPalette.ink.opacity(0.60), DashboardPalette.ink.opacity(0.25)]
+            let total = values.reduce(0.0) { $0 + Double($1) }
+            if total > 0 {
+                GeometryReader { bounds in
+                    HStack(spacing: 0) {
+                        ForEach(values.indices, id: \.self) { i in
+                            Rectangle().fill(shades[i])
+                                .frame(width: bounds.size.width * Double(values[i]) / total)
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 8)
+                .accessibilityHidden(true)
             }
-            Text("缓存输入已计入输入和合计，不重复相加；缓存仍消耗 Token。订阅额度以账户采样为准。")
+            HStack(alignment: .top, spacing: 20) {
+                ForEach(values.indices, id: \.self) { i in
+                    HStack(alignment: .top, spacing: 7) {
+                        Circle().fill(shades[i]).frame(width: 8, height: 8).padding(.top, 3)
+                        MetricRow(names[i], UsageFormatters.tokens(values[i]))
+                    }
+                }
+            }
+            Text("缓存输入已计入合计。订阅额度以账户采样为准。")
                 .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
                 .help("非缓存输入 = 输入 − 缓存输入。缓存通常使用较低费率，并非免费；推理 Token 已包含在输出中。")
@@ -141,7 +182,7 @@ struct TokenUsageBreakdownView: View {
 
 struct DashboardSidebar: View {
     @Binding var selection: String?
-    private let items: [(String, String)] = [
+    static let items: [(String, String)] = [
         ("健康报告", "house"),
         ("任务监控", "list.bullet.rectangle"),
         ("使用趋势", "chart.xyaxis.line"),
@@ -154,15 +195,18 @@ struct DashboardSidebar: View {
     ]
 
     var body: some View {
-        VStack(spacing: 4) {
-            ForEach(Array(items.enumerated()), id: \.element.0) { index, item in
+        VStack(spacing: 5) {
+            ForEach(Array(Self.items.enumerated()), id: \.element.0) { index, item in
+                if index == 2 || index == 7 {
+                    FlatDivider().frame(width: 26).padding(.vertical, 7)
+                }
                 let selected = selection == item.0
                 Button { selection = item.0 } label: {
                     Label(item.0, systemImage: item.1)
                         .labelStyle(.iconOnly)
                         .font(.system(size: 17, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? DashboardPalette.ink : DashboardPalette.secondaryInk)
-                        .frame(width: 40, height: 40)
+                        .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.secondaryInk)
+                        .frame(width: 42, height: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(DashboardNavigationButtonStyle(selected: selected))
@@ -172,14 +216,17 @@ struct DashboardSidebar: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(8)
-        .modifier(PeripheralGlass(cornerRadius: 22))
+        .frame(width: 72)
+        .padding(.vertical, 22)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(DashboardPalette.surface)
+        .overlay(alignment: .trailing) { Rectangle().fill(DashboardPalette.divider).frame(width: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("用量导航")
     }
 }
 
-private struct DashboardNavigationButtonStyle: ButtonStyle {
+struct DashboardNavigationButtonStyle: ButtonStyle {
     let selected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -190,7 +237,7 @@ private struct DashboardNavigationButtonStyle: ButtonStyle {
         let highlighted = hovered || configuration.isPressed
         return configuration.label
             .background {
-                shape.fill(DashboardPalette.ink.opacity(selected ? 0.15 : highlighted ? 0.08 : 0))
+                shape.fill(selected ? DashboardPalette.ink : DashboardPalette.ink.opacity(highlighted ? 0.08 : 0))
             }
             .overlay {
                 if selected && contrast == .increased {
@@ -204,24 +251,30 @@ private struct DashboardNavigationButtonStyle: ButtonStyle {
     }
 }
 
-/// Quiet, opaque data surfaces; system glass remains on the window controls.
 struct DashboardPanel<Content: View>: View {
     let content: Content
-    @Environment(\.colorSchemeContrast) private var contrast
-
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
-            .background(DashboardPalette.surface, in: RoundedRectangle(cornerRadius: 18))
-            .overlay {
-                if contrast == .increased {
-                    RoundedRectangle(cornerRadius: 18)
-                        .strokeBorder(DashboardPalette.secondaryInk, lineWidth: 1)
-                }
-            }
+            .padding(20)
+            .dashboardSurface()
+    }
+}
+
+extension View {
+    func dashboardSurface() -> some View { modifier(DashboardSurface()) }
+}
+
+private struct DashboardSurface: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        content
+            .background(DashboardPalette.surface, in: shape)
+            .overlay(shape.strokeBorder(contrast == .increased ? DashboardPalette.secondaryInk : DashboardPalette.divider, lineWidth: 1))
     }
 }
 
@@ -243,18 +296,6 @@ struct PeripheralGlass: ViewModifier {
     }
 }
 
-/// A flat section shared by the analysis pages; spacing and a rule provide hierarchy.
-struct DashboardCard<Content: View>: View {
-    let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
-    var body: some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 18)
-            .overlay(alignment: .bottom) { FlatDivider() }
-    }
-}
-
 struct SummaryMetric: View {
     let title: String
     let value: String
@@ -262,8 +303,8 @@ struct SummaryMetric: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-            Text(value).font(.system(size: 26, weight: .medium)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.75)
+            Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.75).help(value)
             Text(detail).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
         }
     }
@@ -276,7 +317,7 @@ struct MetricRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-            Text(value).font(.callout.weight(.medium)).monospacedDigit().lineLimit(1)
+            Text(value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -285,9 +326,9 @@ extension QuotaHealth {
     var color: Color {
         switch self {
         case .waiting, .insufficient: DashboardPalette.secondaryInk
-        case .critical: DashboardPalette.ink
-        case .watch: DashboardPalette.secondaryInk
-        case .healthy: DashboardPalette.ink
+        case .critical: DashboardPalette.quotaColor(.red)
+        case .watch: DashboardPalette.quotaColor(.yellow)
+        case .healthy: DashboardPalette.quotaColor(.green)
         }
     }
     var icon: String {

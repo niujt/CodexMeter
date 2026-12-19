@@ -27,6 +27,15 @@ struct UsageTrendsView: View {
         let peak = recorded.max()
         VStack(alignment: .leading, spacing: 20) {
             PageHeader(title: "使用趋势", subtitle: "按 Token 计数增量归属实际发生的日期和小时。", store: store)
+            DashboardPanel {
+                HStack(spacing: 24) {
+                    TrendMetric(title: "今日 Token", value: UsageFormatters.tokens(store.snapshot.today.total))
+                    Divider().frame(height: 38)
+                    TrendMetric(title: "近 7 天 Token", value: UsageFormatters.tokens(store.snapshot.lastSevenDays.total))
+                    Divider().frame(height: 38)
+                    TrendMetric(title: "本月 Token", value: UsageFormatters.tokens(store.snapshot.thisMonth.total))
+                }
+            }
             HStack {
                 Picker("粒度", selection: $viewState.trendGranularity) {
                     ForEach(TrendGranularity.allCases) { Text($0.title).tag($0) }
@@ -37,7 +46,7 @@ struct UsageTrendsView: View {
                 Text("已记录总计 \(UsageFormatters.tokens(total)) Token")
                     .foregroundStyle(DashboardPalette.secondaryInk)
             }
-            DashboardCard {
+            DashboardPanel {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
                         Text(viewState.trendGranularity == .daily ? "近 7 天 Token 趋势" : "近 24 小时 Token 趋势")
@@ -50,17 +59,12 @@ struct UsageTrendsView: View {
                     }
                     UsageTrendChart(samples: points, hourly: viewState.trendGranularity == .hourly,
                                     style: TrendChartStyle(rawValue: chartStyle) ?? .bars)
-                        .frame(height: 250)
+                        .frame(height: 220)
                     if viewState.trendGranularity == .hourly {
                         Text("连续 24 个小时，含当前未结束的小时。— 表示未记录 Token 增量，不能据此判断消耗为 0。")
                             .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                     }
                 }
-            }
-            HStack(spacing: 16) {
-                TrendMetric(title: "今天", value: UsageFormatters.tokens(store.snapshot.today.total))
-                TrendMetric(title: "近 7 天", value: UsageFormatters.tokens(store.snapshot.lastSevenDays.total))
-                TrendMetric(title: "本月", value: UsageFormatters.tokens(store.snapshot.thisMonth.total))
             }
         }
         .padding(28).frame(maxWidth: 1_100, alignment: .leading)
@@ -85,9 +89,9 @@ struct TrendBars: View {
                         Text(showsLabels ? (point.tokens.map(UsageFormatters.tokens) ?? "—") : " ")
                             .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
                             .lineLimit(1)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(point.tokens == nil ? DashboardPalette.divider : DashboardPalette.chart)
-                            .frame(width: min(32, slotWidth * 0.5),
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(point.tokens == nil ? DashboardPalette.divider : DashboardPalette.ink.opacity(point.tokens == maximum ? 1 : 0.55))
+                            .frame(width: min(48, slotWidth * 0.52),
                                    height: point.tokens.map { max(3, proxy.size.height * 0.65 * CGFloat($0) / CGFloat(maximum)) } ?? 1)
                         Text(showsLabels ? point.date.formatted(hourly ? .dateTime.hour() : .dateTime.month().day()) : " ")
                             .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
@@ -106,12 +110,9 @@ struct TrendBars: View {
 private struct TrendMetric: View {
     let title: String; let value: String
     var body: some View {
-        DashboardCard {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(title).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                Text(value).font(.title2.weight(.medium)).foregroundStyle(DashboardPalette.ink).monospacedDigit()
-                Text("Token 消耗").font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
-            }
-        }.frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+            Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

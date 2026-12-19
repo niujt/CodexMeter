@@ -20,12 +20,12 @@ struct HistoryRecordsView: View {
         let rateTimeline = store.snapshot.rateTimeline.filter { range.contains($0.date) }
         VStack(alignment: .leading, spacing: 20) {
             PageHeader(title: "历史记录", subtitle: "按小时、模型和工作目录汇总 Token 增量，不保存或展示会话正文。", store: store)
-            DashboardCard {
+            DashboardPanel {
                 ResetHistoryView(store: store)
             }
-            filters(history)
+            DashboardPanel { filters(history) }
             if !rateTimeline.isEmpty {
-                DashboardCard {
+                DashboardPanel {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Label("7 天额度周期时间线", systemImage: "arrow.triangle.2.circlepath")
@@ -75,11 +75,13 @@ struct HistoryRecordsView: View {
                                 Text(UsageFormatters.tokens(day.total))
                                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                             }
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, 14).padding(.vertical, 12)
+                            .background(DashboardPalette.ink.opacity(0.035))
                             .accessibilityAddTraits(.isHeader)
                         }
                     }
                 }
+                .dashboardSurface().clipShape(RoundedRectangle(cornerRadius: 14))
             }
         }
         .padding(28).frame(maxWidth: 1_100, alignment: .leading)
@@ -91,19 +93,19 @@ struct HistoryRecordsView: View {
         HStack(spacing: 12) {
             Picker("范围", selection: $viewState.historyRange) {
                 ForEach(HistoryRange.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
             Picker("模型", selection: $viewState.historyModel) {
                 Text("全部模型").tag(nil as String?)
                 ForEach(history.models, id: \.self) { model in
                     Text(model == "全部模型" ? "全部模型（名称）" : model).tag(Optional(model))
                 }
-            }.frame(maxWidth: 220)
+            }.frame(maxWidth: 190)
             Picker("项目", selection: $viewState.historyProject) {
                 Text("全部项目").tag(nil as String?)
                 ForEach(history.projects) { project in
                     Text(project.title).truncationMode(.middle).tag(Optional(project.id))
                 }
-            }.frame(maxWidth: 220)
+            }.frame(maxWidth: 190)
             Spacer(minLength: 0)
             Text("\(history.rowCount) 条 · \(UsageFormatters.tokens(history.total)) Token")
                 .foregroundStyle(DashboardPalette.secondaryInk)
@@ -198,7 +200,7 @@ private struct ResetTimelineRow: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: isLatest ? "clock.arrow.circlepath" : "circle.fill")
                 .font(.callout)
-                .foregroundStyle(isLatest ? DashboardPalette.ink : DashboardPalette.secondaryInk)
+                .foregroundStyle(isLatest ? DashboardPalette.quotaColor(.green) : DashboardPalette.secondaryInk)
                 .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 3) {
                 Text(isLatest ? "当前额度周期" : "已观察到的额度周期")

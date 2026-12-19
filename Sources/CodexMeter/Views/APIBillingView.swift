@@ -8,15 +8,17 @@ struct APIAccountHeading: View {
     let onActivate: (() -> Void)?
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 25, weight: .light))
+                .foregroundStyle(DashboardPalette.secondaryInk).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.title3.weight(.semibold)).lineLimit(2).help(name)
                 Text(provider).font(.subheadline).foregroundStyle(DashboardPalette.secondaryInk)
             }
             Spacer()
             if isActive {
-                Label("菜单栏显示中", systemImage: "checkmark.circle.fill")
-                    .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                StatusTip(text: "菜单栏显示中", icon: "checkmark.circle.fill", color: DashboardPalette.quotaColor(.green))
             } else if let onActivate {
                 Button("在菜单栏显示", systemImage: "menubar.rectangle", action: onActivate)
             }
@@ -33,7 +35,7 @@ struct APIBillingView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 if let accountName {
                     APIAccountHeading(name: accountName, provider: "OpenAI · 用量与费用（UTC）",
@@ -55,7 +57,7 @@ struct APIBillingView: View {
 
             if billing.isRefreshing { ProgressView("正在查询官方 API…").controlSize(.small) }
             if let error = billing.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle").font(.callout)
+                Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(DashboardPalette.quotaColor(.red))
             }
 
             OpenAIBudgetPanel(billing: billing).id(ObjectIdentifier(billing))
@@ -87,7 +89,7 @@ struct APIBillingView: View {
             }
 
             if accountName == nil {
-                DashboardCard {
+                DashboardPanel {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("统计范围").font(.headline)
                         Text("费用涵盖该密钥所属组织的全部项目与 API 消费。Token 与请求数来自官方文本用量接口，包含其支持的模型请求，不涵盖所有音频、图像或存储用量。")
@@ -189,7 +191,13 @@ private struct OpenAIBudgetPanel: View {
     var body: some View {
         DashboardPanel {
             VStack(alignment: .leading, spacing: 10) {
-                Text("周期预算").font(.headline)
+                HStack {
+                    Text("周期预算").font(.headline)
+                    Spacer()
+                    if let budget = billing.budget, let spent = billing.currentCycle(at: .now)?.costs.value?.usd, spent > budget.amount {
+                        StatusTip(text: "超出预算", icon: "exclamationmark.triangle.fill", color: DashboardPalette.quotaColor(.red))
+                    }
+                }
                 HStack {
                     Text("额度 (USD)")
                     TextField("100", text: $amount).frame(width: 92)
@@ -202,13 +210,16 @@ private struct OpenAIBudgetPanel: View {
                         Task { await billing.refresh() }
                     }.disabled(draft == nil || draft == billing.budget)
                 }
-                if draft == nil { Text("请输入正数，最多两位小数。").foregroundStyle(.orange) }
+                if draft == nil { Text("请输入正数，最多两位小数。").foregroundStyle(DashboardPalette.quotaColor(.yellow)) }
                 if let budget = billing.budget {
                     let now = Date.now
                     let cycle = billing.currentCycle(at: now)
-                    Text(budget.resetText(at: now) + " · UTC 00:00")
+                    FlatDivider()
+                    Text(budget.resetText(at: now) + " · UTC 00:00").font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
                     if let spent = cycle?.costs.value?.usd {
-                        Text(budget.summary(spent: spent)).font(.title3).monospacedDigit()
+                        Text(budget.summary(spent: spent)).font(.title3.weight(.semibold)).monospacedDigit()
+                        ProgressView(value: min(1, max(0, NSDecimalNumber(decimal: spent / budget.amount).doubleValue)))
+                            .accessibilityLabel("本周期预算已使用比例")
                     } else {
                         Text("周期消费和剩余额度暂不可用")
                     }
@@ -216,7 +227,7 @@ private struct OpenAIBudgetPanel: View {
                         Text("本周期 \((Decimal(usage.input) + Decimal(usage.output)).formatted()) Token · \(usage.requests.formatted()) 次请求").monospacedDigit()
                     }
                     if let cycle {
-                        ForEach(cycle.warnings, id: \.self) { Text($0).foregroundStyle(.orange) }
+                        ForEach(cycle.warnings, id: \.self) { Text($0).foregroundStyle(DashboardPalette.quotaColor(.yellow)) }
                         Text("统计自 " + cycle.periodStart.formatted(.iso8601.year().month().day()) + " UTC · 剩余按额度减组织消费估算，实际余额以官网为准。")
                             .font(.caption).foregroundStyle(.secondary)
                     }

@@ -45,13 +45,9 @@ struct ProjectsUsageView: View {
             $0.name.localizedStandardContains(query) || $0.path.localizedStandardContains(query)
         }
         let visibleTokens = query.isEmpty ? totalTokens : visibleProjects.reduce(0) { $0 + $1.tokens }
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("项目与用量").font(.system(size: 24, weight: .semibold))
-                    Text("按 Codex 会话记录中的本地工作目录归类；不会读取项目源码。")
-                        .font(.subheadline).foregroundStyle(DashboardPalette.secondaryInk)
-                }
+                DashboardTitle(title: "项目与用量", subtitle: "按本机会话工作目录归类，不读取项目源码。")
                 Spacer()
                 if let report = store.snapshot.currentUsageComparison() {
                     Button("用量对比", systemImage: "chart.bar.xaxis") {
@@ -69,39 +65,44 @@ struct ProjectsUsageView: View {
                 .help("刷新用量与账户额度")
             }
 
-            HStack(spacing: 12) {
-                Picker("时间范围", selection: $viewState.projectRange) {
-                    ForEach(ProjectRange.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .frame(width: 280)
-                Toggle("显示完整路径", isOn: $viewState.showsFullProjectPaths)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                projectSearchField
-                Spacer()
-                Text("\(visibleProjects.count) 个项目 · \(UsageFormatters.tokens(visibleTokens)) Token")
-                    .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("API 等价费用按标准短上下文文本单价估算，实际扣费以账单为准。")
-                    Link("OpenAI 价格（\(ProjectAPICost.pricingDate) 核对）", destination: ProjectAPICost.pricingURL)
-                }
-                HStack {
-                    Text("人民币折算 · 1 USD =")
-                    TextField("输入汇率", text: $exchangeRate)
-                        .frame(width: 90)
-                        .accessibilityLabel("每美元折合人民币汇率")
-                    Text("CNY")
-                    if !exchangeRate.isEmpty, yuanPerDollar == nil {
-                        Text("请输入正数，小数点用英文句点")
+            DashboardPanel {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        Picker("时间范围", selection: $viewState.projectRange) {
+                            ForEach(ProjectRange.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        .frame(width: 228)
+                        Toggle("显示完整路径", isOn: $viewState.showsFullProjectPaths)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                        projectSearchField
+                        Spacer(minLength: 0)
+                        Text("\(visibleProjects.count) 个项目 · \(UsageFormatters.tokens(visibleTokens)) Token")
+                            .font(.callout).foregroundStyle(DashboardPalette.secondaryInk).fixedSize()
                     }
+
+                    FlatDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("API 等价费用按标准短上下文文本单价估算，实际扣费以账单为准。")
+                            Link("OpenAI 价格（\(ProjectAPICost.pricingDate) 核对）", destination: ProjectAPICost.pricingURL)
+                        }
+                        HStack {
+                            Text("人民币折算 · 1 USD =")
+                            TextField("输入汇率", text: $exchangeRate)
+                                .frame(width: 90)
+                                .accessibilityLabel("每美元折合人民币汇率")
+                            Text("CNY")
+                            if !exchangeRate.isEmpty, yuanPerDollar == nil {
+                                Text("请输入正数，小数点用英文句点").foregroundStyle(DashboardPalette.quotaColor(.red))
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryInk)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(DashboardPalette.secondaryInk)
 
             if projects.isEmpty {
                 ContentUnavailableView(
@@ -118,7 +119,7 @@ struct ProjectsUsageView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 350)
             } else {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: 12) {
                     ForEach(visibleProjects, id: \.path) { project in
                         ProjectUsageRow(
                             project: project,
@@ -236,7 +237,7 @@ private struct ProjectUsageRow: View {
                         Image(systemName: isFollowed ? "folder.fill.badge.checkmark" : "folder.fill")
                             .font(.title3).foregroundStyle(DashboardPalette.secondaryInk).frame(width: 28)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(project.name).font(.headline)
+                            Text(project.name).font(.headline).lineLimit(1).truncationMode(.middle)
                             if showFullPath {
                                 Text(project.path.isEmpty ? "会话未提供工作目录" : project.path)
                                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
@@ -293,8 +294,8 @@ private struct ProjectUsageRow: View {
                 .tint(DashboardPalette.progress)
                 .accessibilityLabel("占此时间范围全部项目的 Token 比例")
         }
-        .padding(.vertical, 18)
-        .overlay(alignment: .bottom) { FlatDivider() }
+        .padding(18)
+        .dashboardSurface()
     }
 }
 

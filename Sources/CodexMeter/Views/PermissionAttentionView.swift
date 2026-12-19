@@ -191,6 +191,10 @@ struct PermissionSettingsSection: View {
         } message: {
             Text(service.uninstallDescription)
         }
-        .task { service.refreshStatus() }
+        .task {
+            // The notification center requires a registered application bundle.
+            guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+            service.refreshStatus()
+        }
     }
 }

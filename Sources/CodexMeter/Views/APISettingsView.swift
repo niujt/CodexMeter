@@ -17,7 +17,7 @@ struct APISettingsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 20).padding(.top, 10)
+            .padding(.horizontal, 20).padding(.top, 6)
             ProviderAccountForm(accounts: accounts, provider: provider)
                 .id(provider) // Discard the previous provider's unsaved credentials.
         }
@@ -77,7 +77,7 @@ private struct ProviderAccountForm: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let note = summary.note {
-                                    Label(note, systemImage: "exclamationmark.triangle").font(.caption)
+                                    Label(note, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(DashboardPalette.quotaColor(.yellow))
                                 } else if summary.value == nil && !session.isRefreshing {
                                     Text("暂无数据，请检查此账户的密钥。").font(.caption)
                                 }
@@ -85,13 +85,14 @@ private struct ProviderAccountForm: View {
                         }
                     }
                     if let removalError {
-                        Label(removalError, systemImage: "exclamationmark.triangle").font(.callout)
+                        Label(removalError, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(DashboardPalette.quotaColor(.red))
                     }
                 }
                 editor.disabled(accounts.loadError != nil)
                 guidance
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
         }
         .onDisappear { setEditor(nil) }
         .alert(item: $pendingUnbind) { account in

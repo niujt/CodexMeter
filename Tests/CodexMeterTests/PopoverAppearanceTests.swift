@@ -178,8 +178,6 @@ struct PopoverAppearanceTests {
             for (name, snapshot, error) in cases {
                 let view = HStack(alignment: .top, spacing: 0) {
                     DashboardSidebar(selection: .constant("健康报告"))
-                        .padding(.leading, 16)
-                        .padding(.top, 24)
                     ScrollView {
                         DashboardContent(snapshot: snapshot, errorMessage: error, isRefreshing: false,
                                          measuredVelocity: nil, quotaMessage: "等待新额度采样",
@@ -327,6 +325,7 @@ struct PopoverAppearanceTests {
                     snapshot.sessionCount = 24
                     if !hasQuota {
                         snapshot.mainMenuRate = nil
+                        snapshot.skydiveQuota = nil
                         snapshot.primaryRate = nil
                         snapshot.secondaryRate = nil
                         snapshot.mainRateSampledAt = nil

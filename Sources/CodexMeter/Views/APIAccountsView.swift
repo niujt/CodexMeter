@@ -188,13 +188,10 @@ struct APIAccountsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(provider == .deepSeek ? "DeepSeek 余额" : "API 用量与费用").font(.title2.weight(.semibold))
-                    Text("每家服务的菜单栏摘要跟随最近查看、手动刷新或绑定的账户。")
-                        .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
-                }
+                DashboardTitle(title: provider == .deepSeek ? "DeepSeek 余额" : "API 用量与费用",
+                               subtitle: "菜单栏显示各服务最近查看、刷新或绑定的账户。")
                 Spacer()
                 Button("管理账户", systemImage: "key") {
                     UserDefaults.standard.set("api", forKey: SettingsView.selectedTabKey)
@@ -203,7 +200,7 @@ struct APIAccountsView: View {
                 }
             }
             if let error = accounts.loadError {
-                Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+                Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(DashboardPalette.quotaColor(.red))
             }
             if rows.isEmpty && accounts.loadError == nil {
                 ContentUnavailableView("尚未绑定 API 账户", systemImage: "key",
@@ -211,7 +208,6 @@ struct APIAccountsView: View {
             }
             ForEach(rows) { account in
                 if let session = accounts.sessions[account.id] {
-                    Divider()
                     detail(account, session: session).id(session.identity)
                 }
             }
@@ -227,7 +223,7 @@ struct APIAccountsView: View {
                     if rows.contains(where: { $0.provider == .grok }) {
                         Link("xAI 控制台", destination: URL(string: "https://console.x.ai/")!)
                     }
-                }.font(.callout)
+                }.font(.callout).underline()
             }
             if rows.contains(where: { $0.provider == .openAI }) {
                 Text("OpenAI 费用按组织统计，文本用量仅包含受支持的模型请求。相同组织的多个密钥可能显示同一份账单。")

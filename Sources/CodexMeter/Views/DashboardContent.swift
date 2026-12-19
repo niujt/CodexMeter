@@ -10,6 +10,7 @@ struct DashboardContent: View {
     let chooseFolder: () -> Void
     var retry: (() -> Void)? = nil
     var showAPIAccount: ((UUID) -> Void)? = nil
+    var accounts: APIAccountStore = .shared
 
     private var rate: RateWindow? { snapshot.currentSevenDayRate() }
     private var health: QuotaHealth {
@@ -21,13 +22,9 @@ struct DashboardContent: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("健康报告").font(.system(size: 26, weight: .semibold))
-                    Text(headerDetail)
-                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                }
+                DashboardTitle(title: "健康报告", subtitle: headerDetail)
                 Spacer()
                 QuotaHealthBadge(health: health)
             }
@@ -37,10 +34,11 @@ struct DashboardContent: View {
             }
 
             DashboardPanel {
-                HStack(alignment: .top, spacing: 24) {
-                    QuotaSummary(snapshot: snapshot, quotaMessage: quotaMessage)
+                HStack(alignment: .center, spacing: 24) {
+                    QuotaSummary(snapshot: snapshot, quotaMessage: quotaMessage, velocity: measuredVelocity)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 20) {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 16) {
                         HStack(alignment: .top, spacing: 24) {
                             SummaryMetric(
                                 title: "本机今日 Token", value: UsageFormatters.tokens(snapshot.today.total),
@@ -53,6 +51,7 @@ struct DashboardContent: View {
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        FlatDivider()
                         ReplySpeedView(samples: snapshot.replySpeedSamples, layout: .row,
                                        secondaryInk: DashboardPalette.secondaryInk)
                     }
@@ -60,14 +59,14 @@ struct DashboardContent: View {
                 }
             }
 
+            DashboardPanel { UsageTrendCard(snapshot: snapshot) }
             DashboardPanel {
                 TokenUsageBreakdownView(usage: breakdownUsage, title: "Token 构成", selectedRange: $tokenRange)
             }
             if let showAPIAccount {
-                APIOverview(accounts: .shared, showDetails: showAPIAccount)
+                APIOverview(accounts: accounts, showDetails: showAPIAccount)
             }
             DashboardPanel { DeviceUsageSummary(snapshot: snapshot) }
-            DashboardPanel { UsageTrendCard(snapshot: snapshot) }
 
             HStack(alignment: .top, spacing: 20) {
                 DashboardPanel {
@@ -96,6 +95,7 @@ struct DashboardContent: View {
         DashboardPanel {
             VStack(alignment: .leading, spacing: 12) {
                 Label(recoveryTitle, systemImage: errorMessage != nil ? "exclamationmark.triangle" : "folder.badge.questionmark")
+                    .foregroundStyle(DashboardPalette.quotaColor(.yellow))
                     .font(.callout.weight(.semibold))
                 Text(recoveryDetail)
                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -147,7 +147,7 @@ private struct DeviceUsageSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("跨设备用量").font(.callout.weight(.semibold))
+            Text("跨设备用量").font(.headline)
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("其他设备 Token", systemImage: "desktopcomputer")
@@ -188,16 +188,56 @@ private struct DeviceUsageSummary: View {
 private struct QuotaSummary: View {
     let snapshot: UsageSnapshot
     let quotaMessage: String
+    let velocity: Double?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            QuotaSampleView(title: "7 天剩余额度", window: snapshot.sevenDayRate,
-                            sampledAt: snapshot.mainRateSampledAt, numberSize: 56,
-                            showsResetTime: true, compactMetadata: true)
-            if snapshot.sevenDayRate == nil {
-                Text(quotaMessage).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+        let rate = snapshot.sevenDayRate
+        let sample = QuotaSampleState(percent: rate?.usedPercent, sampledAt: snapshot.mainRateSampledAt,
+                                      resetsAt: rate?.resetsAt, now: .now)
+        let runway = snapshot.quotaRunway(measuredVelocity: velocity)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 20) {
+                ZStack {
+                    Circle().stroke(DashboardPalette.divider, lineWidth: 8)
+                    if let percent = sample.recordedPercent {
+                        Circle().trim(from: 0, to: (100 - percent) / 100)
+                            .stroke(DashboardPalette.ink, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    VStack(spacing: 2) {
+                        Text(sample.recordedRemaining.map { "\($0)%" } ?? "—")
+                            .font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
+                        Text("7 天剩余").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                    }
+                }
+                .frame(width: 96, height: 96).padding(4)
+                .accessibilityElement(children: .combine)
+                VStack(alignment: .leading, spacing: 7) {
+                    if let rate, sample.recordedRemaining != nil {
+                        if sample.isStale {
+                            StatusTip(text: "上次记录", icon: "clock", color: DashboardPalette.quotaColor(.yellow))
+                        } else if case let .estimated(hours, _) = runway {
+                            Text("预计可用 \(RunwayProjection.days(hours))")
+                                .font(.title3.weight(.semibold)).monospacedDigit()
+                                .help("按每天使用 10 小时估算")
+                        } else {
+                            Text(runway.summary).font(.headline)
+                        }
+                        Text("\(rate.resetsAt, format: .dateTime.month().day().weekday().hour().minute()) 重置")
+                            .font(.callout).monospacedDigit()
+                        if let time = sample.sampledAt {
+                            Text("采样于 \(time.formatted(date: .abbreviated, time: .shortened)) · 非实时")
+                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                        }
+                    } else {
+                        Text("等待额度更新").font(.headline)
+                        Text(quotaMessage).font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                    }
+                }
             }
+            .help(sample.description)
             if let quota = snapshot.skydiveQuota {
+                FlatDivider()
                 SkydiveQuotaView(quota: quota)
             }
             if let spark = snapshot.sparkRate {
@@ -205,7 +245,7 @@ private struct QuotaSummary: View {
             }
             if snapshot.mainRateIsCached || snapshot.sparkRateIsCached {
                 Label("缓存额度", systemImage: "clock.arrow.circlepath")
-                    .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
+                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                     .help("部分额度来自本地有效缓存，获取到新采样后会自动替换")
             }
         }
@@ -220,7 +260,7 @@ private struct UsageTrendCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("使用趋势").font(.callout.weight(.semibold))
+                Text("使用趋势").font(.headline)
                 Spacer()
                 TrendChartPicker(selection: $chartStyle)
                 Text("近 7 天 · Token").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -244,7 +284,7 @@ private struct ModelCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("模型与效率").font(.callout.weight(.semibold))
+                Text("模型与效率").font(.headline)
                 Spacer()
                 Text("近 7 天").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
@@ -283,7 +323,7 @@ private struct ProjectCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("活跃项目").font(.callout.weight(.semibold))
+                Text("活跃项目").font(.headline)
                 Spacer()
                 Text("近 7 天").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }

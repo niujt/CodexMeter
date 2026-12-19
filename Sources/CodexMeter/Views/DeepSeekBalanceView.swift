@@ -10,7 +10,7 @@ struct DeepSeekBalanceView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 if let accountName {
                     APIAccountHeading(name: accountName, provider: "DeepSeek · 当前余额",
@@ -32,26 +32,31 @@ struct DeepSeekBalanceView: View {
             if balance.isRefreshing { ProgressView("正在查询 DeepSeek 余额…").controlSize(.small) }
             if let error = balance.errorMessage {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(DashboardPalette.quotaColor(.red))
                     if balance.snapshot != nil { Text("以下为上次成功查询的结果，请留意查询时间。") }
                 }.font(.callout)
             }
 
             if let snapshot = balance.snapshot {
-                Label((balance.errorMessage == nil ? "" : "上次查询：")
+                StatusTip(text: (balance.errorMessage == nil ? "" : "上次查询 · ")
                       + (snapshot.isAvailable ? "余额可供 API 调用" : "无可用余额供 API 调用"),
-                      systemImage: snapshot.isAvailable ? "checkmark.circle" : "exclamationmark.circle")
-                    .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                      icon: snapshot.isAvailable ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                      color: DashboardPalette.quotaColor(snapshot.isAvailable ? .green : .yellow))
                 ForEach(snapshot.balances) { item in
                     DashboardPanel {
                         VStack(alignment: .leading, spacing: 20) {
-                            Text(item.currencyTitle).font(.headline)
-                            HStack(alignment: .top, spacing: 24) {
-                                SummaryMetric(title: "剩余可用余额", value: money(item.total, currency: item.currency), detail: "充值余额 + 未过期赠金")
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("剩余可用余额").font(.headline)
                                 Spacer()
-                                SummaryMetric(title: "充值余额", value: money(item.toppedUp, currency: item.currency), detail: "当前账户剩余充值金额")
-                                Spacer()
-                                SummaryMetric(title: "未过期赠金", value: money(item.granted, currency: item.currency), detail: "当前仍可使用的赠金")
+                                Text(item.currencyTitle).font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                            }
+                            Text(money(item.total, currency: item.currency))
+                                .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                            FlatDivider()
+                            HStack(spacing: 24) {
+                                MetricRow("充值余额", money(item.toppedUp, currency: item.currency))
+                                Divider().frame(height: 34)
+                                MetricRow("未过期赠金", money(item.granted, currency: item.currency))
                             }
                         }
                     }
@@ -75,7 +80,7 @@ struct DeepSeekBalanceView: View {
             }
 
             if accountName == nil {
-                DashboardCard {
+                DashboardPanel {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("余额说明").font(.headline)
                         Text("余额由 DeepSeek 官方实时查询接口返回，属于所配置密钥对应的账户。人民币与美元分别展示，不合并换算。")

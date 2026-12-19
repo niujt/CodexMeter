@@ -9,7 +9,6 @@ struct ForecastRiskView: View {
     }
     private var runway: QuotaRunway { store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour) }
     private var health: QuotaHealth { .evaluate(rate: rate, percentPerHour: hourlyRate) }
-    private var color: Color { health.color }
 
     var body: some View {
         TimelineView(.explicit([Date.now] + store.snapshot.quotaDisplayDeadlines)) { _ in content }
@@ -17,16 +16,17 @@ struct ForecastRiskView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "预测与风险", subtitle: "预测按 1 / 6 / 24 小时额度变化加权；没有足够样本时使用本周期平均速度。", store: store)
+            PageHeader(title: "预测与风险", subtitle: "按近 1、6、24 小时的额度变化加权。样本不足时使用本周期平均速度。", store: store)
             if let rate {
-                HStack(spacing: 16) {
-                    DashboardCard {
+                HStack(alignment: .top, spacing: 16) {
+                    DashboardPanel {
                         VStack(alignment: .leading, spacing: 12) {
-                            QuotaSampleView(title: "7 天额度", window: rate, sampledAt: store.snapshot.mainRateSampledAt, numberSize: 36)
+                            QuotaSampleView(title: "7 天额度", window: rate, sampledAt: store.snapshot.mainRateSampledAt, numberSize: 36, showsResetTime: true, compactMetadata: true)
                             Text("约 \(UsageFormatters.countdown(to: rate.resetsAt)) 后重置").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
                     }.frame(maxWidth: .infinity)
-                    DashboardCard {
+                    DashboardPanel {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Text("续航预测").font(.headline)
@@ -37,7 +37,7 @@ struct ForecastRiskView: View {
                                 .pickerStyle(.segmented).labelsHidden().frame(width: 110)
                             }
                             Text(runway.hours.map { UsageFormatters.duration(hours: $0, unit: ForecastDurationUnit(rawValue: durationUnit) ?? .hours) } ?? "—")
-                                .font(.system(size: 32, weight: .medium)).foregroundStyle(color)
+                                .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
                             if let hours = runway.hours {
                                 let other: ForecastDurationUnit = durationUnit == ForecastDurationUnit.days.rawValue ? .hours : .days
                                 Text("约 " + UsageFormatters.duration(hours: hours, unit: other) + " · " + UsageFormatters.forecastDayHint)
@@ -51,13 +51,18 @@ struct ForecastRiskView: View {
                             }
                             Text("当前平均消耗 \(hourlyRate.map { String(format: "%.2f%% / 小时", $0) } ?? "—")").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
                     }.frame(maxWidth: .infinity)
-                }
-                DashboardCard {
+                }.fixedSize(horizontal: false, vertical: true)
+                DashboardPanel {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("风险说明").font(.headline)
-                        QuotaHealthBadge(health: health)
-                        RiskLine(icon: health.icon, color: health.color, title: health.title, detail: health.detail)
+                        HStack {
+                            Text("风险说明").font(.headline)
+                            Spacer()
+                            QuotaHealthBadge(health: health)
+                        }
+                        FlatDivider()
+                        RiskLine(icon: health.icon, color: health.color, title: "当前判断", detail: health.detail)
                         RiskLine(icon: "clock.arrow.circlepath", color: DashboardPalette.ink, title: "下次重置", detail: rate.resetsAt.formatted(.dateTime.year().month().day().hour().minute()))
                         RiskLine(icon: "chart.line.uptrend.xyaxis", color: DashboardPalette.secondaryInk, title: "估算依据", detail: store.measuredVelocity.map { "已使用近 \($0.description) 小时的额度变化样本。" } ?? "暂无连续变化样本，已使用本周期平均速度。")
                     }

@@ -6,11 +6,18 @@ struct AnalyticsDashboardView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusedAccount: UUID?
-    @State private var selectedSection: String? = "健康报告"
+    @State private var selectedSection: String?
+    private let accounts: APIAccountStore
     @State private var projectPathStore = ProjectPathStore()
     @State private var viewState = DashboardViewState()
     @Bindable private var comparison = UsageComparisonPresentation.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system.rawValue
+
+    init(store: UsageStore, section: String = "健康报告", accounts: APIAccountStore = .shared) {
+        self.store = store
+        self.accounts = accounts
+        _selectedSection = State(initialValue: section)
+    }
 
     private var appearanceMode: AppAppearance {
         AppAppearance(rawValue: appearance) ?? .system
@@ -19,8 +26,7 @@ struct AnalyticsDashboardView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             DashboardSidebar(selection: $selectedSection)
-                .padding(.leading, 16)
-                .padding(.top, 24)
+
             ScrollView {
                 detail
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,7 +127,8 @@ struct AnalyticsDashboardView: View {
                 showAPIAccount: { id in
                     focusedAccount = id
                     selectedSection = "API 用量与费用"
-                }
+                },
+                accounts: accounts
             )
             .padding(28)
             .frame(maxWidth: 1_100, alignment: .leading)
@@ -140,9 +147,9 @@ struct AnalyticsDashboardView: View {
         case "历史记录":
             HistoryRecordsView(store: store, viewState: viewState)
         case "API 用量与费用":
-            APIAccountsView(focusedAccount: focusedAccount)
+            APIAccountsView(accounts: accounts, focusedAccount: focusedAccount)
         case "DeepSeek 余额":
-            APIAccountsView(provider: .deepSeek)
+            APIAccountsView(accounts: accounts, provider: .deepSeek)
         default:
             FeaturePlaceholderView(section: selectedSection ?? "健康报告")
                 .frame(minHeight: 500)

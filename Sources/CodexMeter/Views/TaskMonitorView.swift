@@ -73,56 +73,75 @@ struct TaskMonitorView: View {
     }
 
     private func taskList(_ current: [MonitoredTask], active: Int, warnings: Int, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("任务监控").font(.title2.bold())
+                DashboardTitle(title: "任务监控", subtitle: "近两天的本机任务，每 5 秒刷新一次。")
                 Spacer()
-                if let openDetails {
-                    Button("查看全部", action: openDetails).buttonStyle(.link)
-                }
+                if let openDetails { Button("查看全部", action: openDetails) }
             }
             if store.context == nil {
-                Text("请先选择 Codex 数据目录。").foregroundStyle(.secondary)
+                ContentUnavailableView("请先选择 Codex 数据目录", systemImage: "folder.badge.questionmark")
             } else if loadedContext != store.context?.id {
-                Text("正在读取近期任务…").foregroundStyle(.secondary)
+                ProgressView("正在读取近期任务…").frame(maxWidth: .infinity, minHeight: 180)
             } else if error {
-                Text("暂时无法读取任务记录").foregroundStyle(.secondary)
+                ContentUnavailableView("暂时无法读取任务记录", systemImage: "exclamationmark.triangle")
             } else if current.isEmpty {
-                Text("近两天暂无任务记录").foregroundStyle(.secondary)
+                ContentUnavailableView("近两天暂无任务记录", systemImage: "list.bullet.rectangle")
             } else {
-                Text("\(active) 个进行中 · \(warnings) 个异常")
-                    .foregroundStyle(warnings > 0 ? Color.orange : Color.secondary)
-                ForEach(current) { task in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(statusColor(for: task, at: now))
-                            .frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                        Text(task.project).lineLimit(1)
-                            .help(task.id)
-                        Spacer(minLength: 4)
-                        if task.repeatedError { Text("重复报错").foregroundStyle(.orange) }
-                        Text(task.stalled(at: now) ? "疑似卡住" : task.phase.rawValue)
-                            .foregroundStyle(task.priority(at: now) == 0 ? Color.orange : Color.secondary)
-                        Text(task.lastActivity, style: .relative)
-                            .monospacedDigit().foregroundStyle(.secondary)
-                            .accessibilityLabel("最近活动")
+                DashboardPanel {
+                    HStack(spacing: 24) {
+                        MetricRow("近期任务", "\(current.count)")
+                        Divider().frame(height: 32)
+                        MetricRow("进行中", "\(active)")
+                        Divider().frame(height: 32)
+                        MetricRow("异常", "\(warnings)")
+                        if warnings > 0 {
+                            StatusTip(text: "需要关注", icon: "exclamationmark.triangle.fill", color: DashboardPalette.quotaColor(.red))
+                        }
                     }
-                    Divider()
                 }
+                LazyVStack(spacing: 0) {
+                    HStack {
+                        Text("项目").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("任务状态").frame(width: 180, alignment: .leading)
+                        Text("最近活动").frame(width: 115, alignment: .trailing)
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(DashboardPalette.secondaryInk)
+                    .padding(.vertical, 13)
+                    ForEach(current) { task in
+                        FlatDivider()
+                        HStack {
+                            Label(task.project, systemImage: "folder")
+                                .lineLimit(1).truncationMode(.middle).help(task.id)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 6) {
+                                Circle().fill(statusColor(for: task, at: now)).frame(width: 7, height: 7)
+                                Text(task.stalled(at: now) ? "疑似卡住" : task.phase.rawValue)
+                                if task.repeatedError { Text("重复报错").font(.caption) }
+                            }
+                            .foregroundStyle(task.priority(at: now) == 0 ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
+                            .frame(width: 180, alignment: .leading)
+                            Text(task.lastActivity, style: .relative)
+                                .monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
+                                .frame(width: 115, alignment: .trailing)
+                                .accessibilityLabel("最近活动")
+                        }
+                        .font(.callout).padding(.vertical, 13)
+                    }
+                }
+                .padding(.horizontal, 18).dashboardSurface()
             }
-            Text("每 5 秒刷新。运行中连续 10 分钟无活动时提示疑似卡住，同一轮出现 3 次同类错误时提示重复报错。")
-                .font(.caption).foregroundStyle(.secondary)
+            Label("运行中连续 10 分钟无活动时提示疑似卡住，同一轮出现 3 次同类错误时提示重复报错。", systemImage: "info.circle")
+                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
         }
-        .font(.callout)
     }
 
     private func statusColor(for task: MonitoredTask, at now: Date) -> Color {
-        if task.repeatedError || task.stalled(at: now) { return .red }
+        if task.repeatedError || task.stalled(at: now) { return DashboardPalette.quotaColor(.red) }
         switch task.phase {
-        case .running, .tool: return .green
-        case .waiting: return .yellow
-        case .failed: return .red
+        case .running, .tool: return DashboardPalette.quotaColor(.green)
+        case .waiting: return DashboardPalette.quotaColor(.yellow)
+        case .failed: return DashboardPalette.quotaColor(.red)
         case .completed, .stopped: return .gray
         }
     }
