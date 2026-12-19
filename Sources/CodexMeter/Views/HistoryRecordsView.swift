@@ -173,7 +173,6 @@ private struct QuotaCyclePanel: View {
     @Binding var expanded: Bool
     @State private var minutes = 10_080
     @State private var cycles: [QuotaCycle] = []
-    @AppStorage("codexMeter.quotaCycles.excludeIdle") private var excludeIdle = true
 
     private struct Input: Equatable, Sendable {
         let points: [QuotaCyclePoint]
@@ -226,7 +225,7 @@ private struct QuotaCyclePanel: View {
     }
 
     private func summary(_ rows: [QuotaCycle]) -> some View {
-        let estimate = QuotaCycle.estimate(rows, excludingIdle: excludeIdle)
+        let estimate = QuotaCycle.estimate(rows)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 if let estimate {
@@ -244,7 +243,7 @@ private struct QuotaCyclePanel: View {
                 }
             }
             if let early = rows.first(where: { $0.resetAt != nil && $0.used < 100 }),
-               let value = early.equivalent(excludingIdle: excludeIdle) {
+               let value = early.equivalent() {
                 Label("上次提前重置时剩余 \(percent(early.used))，按当期用量推算，满额约 \(tokens(value)) Token。",
                       systemImage: "arrow.counterclockwise")
                     .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
@@ -268,16 +267,9 @@ private struct QuotaCyclePanel: View {
                     GridRow {
                         Text("\(stamp(cycle.start)) – \(stamp(cycle.sampledAt))")
                             .help("计划重置 \(stamp(cycle.resetsAt))")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(percent(cycle.initialUsed)) → \(percent(cycle.used))")
-                            if excludeIdle, cycle.unmatchedPercent > 0 {
-                                let counted = max(0, cycle.used - cycle.initialUsed - cycle.unmatchedPercent)
-                                Text("按消耗 \(counted.formatted(.number.precision(.fractionLength(0...2))))% 计算")
-                                    .font(.caption).foregroundStyle(DashboardPalette.quotaColor(.yellow))
-                            }
-                        }
+                        Text("\(percent(cycle.initialUsed)) → \(percent(cycle.used))")
                         Text(tokens(cycle.tokens)).help("\(cycle.tokens.formatted()) Token")
-                        if let value = cycle.equivalent(excludingIdle: excludeIdle) {
+                        if let value = cycle.equivalent() {
                             Text(tokens(value)).fontWeight(.medium).help("\(value.formatted()) Token")
                         } else {
                             Text("样本不足").foregroundStyle(DashboardPalette.secondaryInk)
@@ -287,9 +279,7 @@ private struct QuotaCyclePanel: View {
                 }
             }
             FlatDivider()
-            Text("按近 30 天记录的本机 Token 和消耗的额度比例推算满额。提前重置的周期也计入。")
-            Toggle("排除本机空闲时的额度消耗", isOn: $excludeIdle).toggleStyle(.checkbox).font(.callout)
-            Text("本机连续 5 分钟没有用量，且上次额度下降后没有新增 Token 时，可排除这部分消耗。多台设备同时使用时，估算可能偏低。")
+            Text("按近 30 天本机 Token 用量和账户实际消耗的额度折算，提前重置也计入。多台设备共用时，估算可能偏低。")
         }
         .padding(.top, 12)
         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)

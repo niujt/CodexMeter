@@ -54,7 +54,7 @@ struct DashboardLayoutTests {
                                 limitID: "codex", used: used, tokens: tokens)
             }
             result.quotaCyclePoints = [
-                point(-360, -192, 0, 0), point(-208, -192, 100, 128_420_300),
+                point(-360, -192, 0, 0), point(-350, -192, 3, 13_433_800), point(-193, -192, 97, 0),
                 point(-192, -24, 0, 0), point(-152, -24, 30, 30_000_000),
                 point(-130, -24, 50, 0), point(-98, -24, 74, 24_000_000),
                 point(-96, 72, 0, 0), point(-1, 72, 41, 48_140_000),

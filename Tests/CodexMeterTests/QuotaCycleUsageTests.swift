@@ -204,25 +204,33 @@ struct QuotaCycleUsageTests {
         #expect(QuotaCycle.estimate(cycles) == 95_679_012)
     }
 
-    @Test func excludesOnlyUnmatchedConsumptionAfterIdleAndPreservesRawComparison() throws {
+    @Test func threePercentRemainingMeansNinetySevenPercentConsumedEvenAfterIdle() throws {
+        let local = [point(-3600, 0, 0), point(-3500, 3, 13_433_800)]
+        let cycles = QuotaCycle.history(local: local, samples: [point(-60, 97, 0)],
+                                        resets: [], selectedLimit: "codex", now: now)
+        let cycle = try #require(cycles.first)
+        #expect(cycle.consumedPercent == 97)
+        #expect(cycle.equivalent() == 13_849_278)
+        #expect(QuotaCycle.estimate(cycles) == 13_849_278)
+    }
+
+    @Test func quotaChangesDuringLocalInactivityCountInFull() throws {
         let points = [point(-2000, 0, 0), point(-1800, 30, 30_000_000), point(-1750, 30, 0),
                       point(-80, 74, 24_000_000)]
         let cycles = QuotaCycle.history(local: points, samples: [point(-600, 50, 0)],
                                         resets: [], selectedLimit: "codex", now: now)
         let cycle = try #require(cycles.first)
         #expect(cycle.tokens == 54_000_000)
-        #expect(cycle.unmatchedPercent == 20)
-        #expect(cycle.equivalent() == 100_000_000)
-        #expect(QuotaCycle.estimate(cycles) == 100_000_000)
-        #expect(QuotaCycle.estimate(cycles, excludingIdle: false) == 72_972_973)
-        #expect(cycle.equivalent(excludingIdle: false) == 72_972_973)
+        #expect(cycle.consumedPercent == 74)
+        #expect(cycle.equivalent() == 72_972_973)
+        #expect(QuotaCycle.estimate(cycles) == 72_972_973)
     }
 
     @Test func delayedQuotaChangesAndFlatSamplesKeepLocalTokenDeltas() {
         let points = [point(-2000, 0, 0), point(-1800, 10, 100), point(-1600, 15, 0),
                       point(-1500, nil, 150), point(-1000, 15, 0), point(-600, 25, 0)]
         let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
-        #expect(cycles.first?.unmatchedPercent == 0)
+        #expect(cycles.first?.consumedPercent == 25)
         #expect(QuotaCycle.estimate(cycles) == 1_000)
     }
 }

@@ -78,9 +78,6 @@ struct QuotaCycle: Equatable, Sendable {
     private var baseline = 0
     private var sampledTokens = 0
     private var hasDecrease = false
-    private var lastLocalToken: Date?
-    private var tokensAtLastIncrease = 0
-    private(set) var unmatchedPercent = 0.0
 
     private init(first: QuotaCyclePoint, percent: Double) {
         minutes = first.minutes
@@ -94,25 +91,13 @@ struct QuotaCycle: Equatable, Sendable {
         baseline = percent == 0 ? 0 : first.tokens
         tokens = first.tokens
         sampledTokens = tokens
-        tokensAtLastIncrease = baseline
-        if first.tokens > 0 { lastLocalToken = first.date }
     }
 
     private mutating func append(_ point: QuotaCyclePoint) {
         guard used < 100 else { return }
         tokens += point.tokens
-        if point.tokens > 0 { lastLocalToken = point.date }
         guard let percent = point.used else { return }
         if percent < used { hasDecrease = true }
-        if percent > used {
-            // A quota update can lag its local token event. Keep pending deltas
-            // across flat samples and leave a grace period for delayed updates.
-            if tokens == tokensAtLastIncrease,
-               point.date.timeIntervalSince(lastLocalToken ?? start) >= 5 * 60 {
-                unmatchedPercent += percent - used
-            }
-            tokensAtLastIncrease = tokens
-        }
         used = percent
         sampledAt = point.date
         sampledTokens = tokens
@@ -122,21 +107,19 @@ struct QuotaCycle: Equatable, Sendable {
         initialUsed == 0 && used == 100 && !hasDecrease && tokens > 0
     }
 
-    private func consumption(excludingIdle: Bool) -> Double {
-        used - initialUsed - (excludingIdle ? unmatchedPercent : 0)
-    }
+    // Account quota continues to count even when this Mac is idle.
+    var consumedPercent: Double { used - initialUsed }
 
-    func equivalent(excludingIdle: Bool = true) -> Int? {
-        let span = consumption(excludingIdle: excludingIdle)
-        guard !hasDecrease, span > 0.000001, sampledTokens > baseline else { return nil }
-        return Int(exactly: (Double(sampledTokens - baseline) * 100 / span).rounded())
+    func equivalent() -> Int? {
+        guard !hasDecrease, consumedPercent > 0, sampledTokens > baseline else { return nil }
+        return Int(exactly: (Double(sampledTokens - baseline) * 100 / consumedPercent).rounded())
     }
 
     // Pool observed consumption, not the individual extrapolations. A short
     // period cut off by a reset contributes in proportion to the quota it used.
-    static func estimate(_ cycles: [QuotaCycle], excludingIdle: Bool = true) -> Int? {
-        let eligible = cycles.filter { $0.equivalent(excludingIdle: excludingIdle) != nil }
-        let span = eligible.reduce(0.0) { $0 + $1.consumption(excludingIdle: excludingIdle) }
+    static func estimate(_ cycles: [QuotaCycle]) -> Int? {
+        let eligible = cycles.filter { $0.equivalent() != nil }
+        let span = eligible.reduce(0.0) { $0 + $1.consumedPercent }
         guard span > 0 else { return nil }
         let deltas = eligible.reduce(0.0) { $0 + Double($1.sampledTokens - $1.baseline) }
         return Int(exactly: (deltas * 100 / span).rounded())
