@@ -197,6 +197,9 @@ private struct QuotaSummary: View {
             if snapshot.sevenDayRate == nil {
                 Text(quotaMessage).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
+            if let quota = snapshot.skydiveQuota {
+                SkydiveQuotaView(quota: quota)
+            }
             if let spark = snapshot.sparkRate {
                 QuotaSampleView(title: "Spark 剩余额度", window: spark, sampledAt: snapshot.sparkRateSampledAt, numberSize: 16)
             }

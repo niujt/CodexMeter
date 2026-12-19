@@ -4,9 +4,12 @@ struct LiveQuotaObservation: Sendable {
     let primary: RateWindow?
     let secondary: RateWindow?
     let sampledAt: Date
+    var skydive: SkydiveQuota?
 
     func apply(to snapshot: inout UsageSnapshot, now: Date) {
         guard sampledAt <= now else { return }
+        snapshot.observeSkydive(skydive, at: now)
+        guard primary != nil || secondary != nil else { return }
         let weekly = [primary, secondary].compactMap { $0 }.first { $0.windowMinutes == 10_080 && $0.resetsAt > now }
         if let weekly, sampledAt >= (snapshot.mainRateSampledAt ?? .distantPast) {
             snapshot.mainMenuRate = weekly
@@ -113,15 +116,56 @@ actor LiveQuotaClient {
             }
         }
         struct Limits: Decodable { let primary_window: Window?; let secondary_window: Window? }
-        struct Payload: Decodable { let rate_limit: Limits? }
+        struct Additional: Decodable {
+            let limit_name: String?
+            let metered_feature: String?
+            let rate_limit: Limits?
+        }
+        // Decode optional limits separately so a malformed add-on cannot invalidate Codex.
+        struct OptionalLimit: Decodable {
+            let value: Additional?
+            init(from decoder: Decoder) { value = try? Additional(from: decoder) }
+        }
+        struct Payload: Decodable {
+            let rate_limit: Limits?
+            let plan_type: String?
+            let additional_rate_limits: [OptionalLimit]?
+
+            enum CodingKeys: CodingKey { case rate_limit, plan_type, additional_rate_limits }
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                rate_limit = try fields.decodeIfPresent(Limits.self, forKey: .rate_limit)
+                plan_type = try? fields.decode(String.self, forKey: .plan_type)
+                additional_rate_limits = try? fields.decode([OptionalLimit].self, forKey: .additional_rate_limits)
+            }
+
+            func skydive(at date: Date, account: [RateWindow?]) -> SkydiveQuota? {
+                for item in additional_rate_limits ?? [] {
+                    guard let limit = item.value,
+                          SkydiveQuota.matches(limit.metered_feature) || SkydiveQuota.matches(limit.limit_name),
+                          let windows = limit.rate_limit else { continue }
+                    let quota = SkydiveQuota(kind: .independent, sampledAt: date, windows: [
+                        try? windows.primary_window?.rate(at: date),
+                        try? windows.secondary_window?.rate(at: date)
+                    ])
+                    if quota.weekly != nil || quota.fiveHour != nil { return quota }
+                }
+                guard let kind = SkydiveQuota.Kind(plan: plan_type) else { return nil }
+                return SkydiveQuota(kind: kind, sampledAt: date, windows: kind == .shared ? account : [])
+            }
+        }
         do {
             let payload = try JSONDecoder().decode(Payload.self, from: data)
             let primary = try payload.rate_limit?.primary_window?.rate(at: sampledAt)
             let secondary = try payload.rate_limit?.secondary_window?.rate(at: sampledAt)
+            let skydive = payload.skydive(at: sampledAt, account: [primary, secondary])
             guard [primary, secondary].compactMap({ $0 }).contains(where: { $0.windowMinutes == 10_080 }) else {
+                if let skydive, skydive.kind == .independent, skydive.weekly != nil || skydive.fiveHour != nil {
+                    return LiveQuotaObservation(primary: nil, secondary: nil, sampledAt: sampledAt, skydive: skydive)
+                }
                 throw LiveQuotaError.invalidResponse
             }
-            return LiveQuotaObservation(primary: primary, secondary: secondary, sampledAt: sampledAt)
+            return LiveQuotaObservation(primary: primary, secondary: secondary, sampledAt: sampledAt, skydive: skydive)
         } catch { throw LiveQuotaError.invalidResponse }
     }
 }

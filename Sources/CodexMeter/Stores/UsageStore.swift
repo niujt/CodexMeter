@@ -414,6 +414,7 @@ struct CachedQuotaRate: Codable, Equatable {
 struct QuotaRateCachePayload: Codable, Equatable {
     var main: CachedQuotaRate?
     var spark: CachedQuotaRate?
+    var skydive: SkydiveQuota?
 }
 
 enum QuotaRateCache {
@@ -425,6 +426,9 @@ enum QuotaRateCache {
         let key = key(for: scope)
         let existing = load(scope: scope, defaults: defaults)
         var payload = existing
+        if let quota = snapshot.skydiveQuota, quota.sampledAt >= scope.since, quota.sampledAt <= now {
+            payload.skydive = quota
+        }
         if let rate = snapshot.mainMenuRate, !snapshot.mainRateIsCached, rate.resetsAt > now,
            let sampledAt = snapshot.mainRateSampledAt, sampledAt >= scope.since, sampledAt <= now {
             payload.main = CachedQuotaRate(rate, sampledAt: sampledAt)
@@ -440,6 +444,9 @@ enum QuotaRateCache {
     static func restore(into snapshot: inout UsageSnapshot, scope: QuotaScope? = nil, defaults: UserDefaults = .standard, now: Date = .now) {
         guard let scope else { return }
         let payload = load(scope: scope, defaults: defaults)
+        if let quota = payload.skydive, quota.sampledAt >= scope.since {
+            snapshot.observeSkydive(quota, at: now)
+        }
         if let main = valid(payload.main, scope: scope, now: now) {
             snapshot.mainMenuRate = main.rateWindow
             snapshot.mainRateIsCached = true
@@ -456,6 +463,9 @@ enum QuotaRateCache {
     static func restoreMissing(into snapshot: inout UsageSnapshot, scope: QuotaScope? = nil, defaults: UserDefaults = .standard, now: Date = .now) {
         guard let scope else { return }
         let payload = load(scope: scope, defaults: defaults)
+        if let quota = payload.skydive, quota.sampledAt >= scope.since {
+            snapshot.observeSkydive(quota, at: now)
+        }
         if let main = valid(payload.main, scope: scope, now: now),
            snapshot.mainMenuRate == nil || snapshot.mainRateSampledAt.map({ main.sampledAt > $0 }) == true {
             snapshot.mainMenuRate = main.rateWindow

@@ -117,6 +117,9 @@ struct UsagePopoverView: View {
                     .font(.callout)
                     .foregroundStyle(DashboardPalette.secondaryInk)
             }
+            if let quota = store.snapshot.skydiveQuota {
+                SkydiveQuotaView(quota: quota)
+            }
 
             FlatDivider()
             if !compact { TokenBreakdownView(usage: store.snapshot.today, sessions: store.snapshot.sessionCount) }
@@ -265,6 +268,9 @@ private struct HealthMenuPopover: View {
                 let runway = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
                 RunwayLabel(runway: runway, now: now, reset: rate.resetsAt)
                     .foregroundStyle(DashboardPalette.popoverSecondaryInk)
+            }
+            if let quota = store.snapshot.skydiveQuota {
+                SkydiveQuotaView(quota: quota, secondaryInk: DashboardPalette.popoverSecondaryInk)
             }
             if let spark = store.snapshot.sparkRate {
                 QuotaSampleView(

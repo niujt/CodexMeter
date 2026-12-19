@@ -291,7 +291,8 @@ actor CodexUsageReader {
             && (nextProjectionChangeAt.map { now < $0 } ?? true)
         if canReuse, scannedFingerprints.count == files.count, scannedFingerprints == aggregateFingerprints,
            let previous = aggregateSnapshot, let date = aggregateDate,
-           ![previous.primaryRate, previous.secondaryRate, previous.mainMenuRate, previous.sparkRate]
+           ![previous.primaryRate, previous.secondaryRate, previous.mainMenuRate, previous.sparkRate,
+             previous.skydiveQuota?.weekly, previous.skydiveQuota?.fiveHour]
             .compactMap({ $0 }).contains(where: { $0.resetsAt > date && $0.resetsAt <= now }) {
             var reused = previous
             reused.replySpeedSamples = reused.replySpeedSamples.filter {
@@ -362,6 +363,11 @@ actor CodexUsageReader {
                 return
             }
             let isPreferred = isCanonicalQuota(rateEvent.rateLimitID)
+            if rateEvent.isSkydive || isPreferred, let kind = rateEvent.skydiveKind {
+                let windows = rateEvent.isSkydive || kind == .shared ? [rateEvent.primaryRate, rateEvent.secondaryRate] : []
+                snapshot.observeSkydive(SkydiveQuota(kind: kind, sampledAt: rateEvent.timestamp, windows: windows), at: now)
+            }
+            guard !rateEvent.isSkydive else { return }
             if isPreferred { hasCanonicalQuotaObservation = true }
             if shouldReplaceRateEvent(current: latestRateEvent, candidate: rateEvent, candidateIsPreferred: isPreferred) {
                 latestRateEvent = (rateEvent, isPreferred)
@@ -509,6 +515,7 @@ actor CodexUsageReader {
 
             for sample in contribution.samples {
                 observeRateEvent(sample.event)
+                guard !sample.event.isSkydive else { continue }
                 guard sample.event.timestamp >= timelineSince else { continue }
                 guard let window = sample.event.weeklyWindow else { continue }
                 if isSparkModel(sample.model) {
@@ -874,12 +881,12 @@ actor CodexUsageReader {
         if isTokenCount {
             if let event = QuotaEvent(payload: payload, timestamp: date) {
                 let weeklyWindow = event.weeklyWindow
-                if let window = weeklyWindow {
+                if let window = weeklyWindow, !event.isSkydive {
                     summary.currentQuotaCycles[summary.model] = QuotaCycleKey(limitID: event.rateLimitID, resetsAt: window.resetsAt)
                 }
                 let preferred = isCanonicalQuota(event.rateLimitID)
                 if preferred { summary.hasCanonicalQuota = true }
-                if shouldReplaceRateEvent(current: summary.preferredRateEvent.map { ($0, isCanonicalQuota($0.rateLimitID)) }, candidate: event, candidateIsPreferred: preferred) {
+                if !event.isSkydive, shouldReplaceRateEvent(current: summary.preferredRateEvent.map { ($0, isCanonicalQuota($0.rateLimitID)) }, candidate: event, candidateIsPreferred: preferred) {
                     summary.preferredRateEvent = event
                 }
                 if let window = weeklyWindow {
@@ -1027,6 +1034,9 @@ private struct QuotaEvent: Codable {
     let primaryRate: RateWindow?
     let secondaryRate: RateWindow?
     let rateLimitID: String?
+    let planKind: SkydiveQuota.Kind?
+    var isSkydive: Bool { SkydiveQuota.matches(rateLimitID) }
+    var skydiveKind: SkydiveQuota.Kind? { isSkydive ? .independent : planKind }
 
     var weeklyWindow: RateWindow? {
         if primaryRate?.windowMinutes == 10_080 { return primaryRate }
@@ -1040,7 +1050,11 @@ private struct QuotaEvent: Codable {
         secondaryRate = RateWindow(json: limits["secondary"] as? [String: Any])
         guard primaryRate != nil || secondaryRate != nil else { return nil }
         self.timestamp = timestamp
-        rateLimitID = limits["limit_id"] as? String
+        let id = limits["limit_id"] as? String
+        let namedSkydive = SkydiveQuota.matches(limits["limit_name"] as? String)
+            || SkydiveQuota.matches(limits["metered_feature"] as? String)
+        rateLimitID = namedSkydive ? "skydive" : id
+        planKind = SkydiveQuota.Kind(plan: limits["plan_type"] as? String)
     }
 }
 

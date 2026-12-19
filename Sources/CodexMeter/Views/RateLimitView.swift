@@ -66,6 +66,55 @@ struct QuotaSampleView: View {
     }
 }
 
+struct SkydiveQuotaView: View {
+    let quota: SkydiveQuota
+    var secondaryInk: Color = DashboardPalette.secondaryInk
+
+    var body: some View {
+        TimelineView(.explicit(([Date.now] + quota.deadlines).sorted())) { context in
+            let now = context.date
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Skydive").fontWeight(.semibold)
+                    switch quota.kind {
+                    case .shared: Text("与 Codex 共享").foregroundStyle(secondaryInk)
+                    case .independent: Text("独立额度").foregroundStyle(secondaryInk)
+                    case .unspecifiedSeat: Text("席位类型未知").foregroundStyle(secondaryInk)
+                    }
+                }
+                if quota.kind == .unspecifiedSeat {
+                    Text("Premium 席位与 Codex 共享额度").foregroundStyle(secondaryInk)
+                } else if quota.weekly == nil && quota.fiveHour == nil {
+                    Text("账户未返回 Skydive 额度").foregroundStyle(secondaryInk)
+                } else {
+                    if let window = quota.fiveHour { row("5 小时", window, now: now) }
+                    if let window = quota.weekly { row("7 天", window, now: now) }
+                }
+            }
+            .font(.caption)
+            .help(quota.kind == .shared ? "显示账户剩余额度，无法单独拆分 Skydive 消耗。" : "仅显示账户明确提供的 Skydive 额度。")
+        }
+    }
+
+    private func row(_ title: String, _ window: RateWindow, now: Date) -> some View {
+        let sample = QuotaSampleState(percent: window.usedPercent, sampledAt: quota.sampledAt,
+                                      resetsAt: window.resetsAt, now: now)
+        return HStack(spacing: 6) {
+            Text(title).foregroundStyle(secondaryInk)
+            if let remaining = sample.recordedRemaining {
+                Text(sample.isStale ? "上次剩余 \(remaining)%" : "剩余 \(remaining)%").fontWeight(.medium)
+                Spacer(minLength: 0)
+                Text("\(window.resetsAt, format: .dateTime.month().day().hour().minute()) 重置")
+                    .foregroundStyle(secondaryInk)
+            } else {
+                Text("待更新").foregroundStyle(secondaryInk)
+            }
+        }
+        .monospacedDigit()
+        .help(sample.description)
+    }
+}
+
 struct RateLimitView: View {
     let title: String
     let window: RateWindow

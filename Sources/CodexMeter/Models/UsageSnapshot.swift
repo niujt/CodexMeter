@@ -43,6 +43,48 @@ struct RateWindow: Sendable, Equatable, Codable {
     let resetsAt: Date
 }
 
+/// Shared windows are account totals. Only a named Skydive limit is product-specific.
+struct SkydiveQuota: Sendable, Equatable, Codable {
+    enum Kind: String, Codable {
+        case shared, independent, unspecifiedSeat
+
+        init?(plan: String?) {
+            switch plan?.lowercased() {
+            case "pro", "prolite", "promax", "business_premium", "self_serve_business_prolite":
+                self = .shared
+            case "plus", "business_standard": self = .independent
+            case "business", "team": self = .unspecifiedSeat
+            default: return nil
+            }
+        }
+    }
+
+    static func matches(_ name: String?) -> Bool {
+        guard let name, name.utf8.count >= 7 else { return false }
+        return name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains("skydive")
+    }
+
+    let kind: Kind
+    let sampledAt: Date
+    let fiveHour: RateWindow?
+    let weekly: RateWindow?
+
+    init(kind: Kind, sampledAt: Date, windows: [RateWindow?]) {
+        self.kind = kind
+        self.sampledAt = sampledAt
+        let valid = windows.compactMap { $0 }.filter {
+            $0.resetsAt > sampledAt && (0...100).contains($0.usedPercent)
+        }
+        fiveHour = valid.first { $0.windowMinutes == 300 }
+        weekly = valid.first { $0.windowMinutes == 10_080 }
+    }
+
+    var deadlines: [Date] {
+        QuotaSampleState.deadlines(sampledAt: sampledAt, resetsAt: fiveHour?.resetsAt)
+            + [weekly?.resetsAt].compactMap { $0 }.filter { $0 > .now }
+    }
+}
+
 struct ProjectUsage: Sendable, Equatable {
     let name: String
     let path: String
@@ -189,6 +231,23 @@ struct UsageSnapshot: Sendable, Equatable {
     var secondaryRate: RateWindow?
     var mainMenuRate: RateWindow?
     var sparkRate: RateWindow?
+    var skydiveQuota: SkydiveQuota?
+
+    mutating func observeSkydive(_ candidate: SkydiveQuota?, at now: Date) {
+        guard let candidate, candidate.sampledAt <= now else { return }
+        if let current = skydiveQuota {
+            // A regular Plus/Business observation carries no trial balance of its own.
+            func hasIndependentRate(_ value: SkydiveQuota) -> Bool {
+                value.kind == .independent && [value.fiveHour, value.weekly].contains { ($0?.resetsAt ?? .distantPast) > now }
+            }
+            if current.kind != .shared, candidate.kind != .shared,
+               hasIndependentRate(current) != hasIndependentRate(candidate) {
+                guard hasIndependentRate(candidate) else { return }
+            } else if current.sampledAt >= candidate.sampledAt { return }
+        }
+        skydiveQuota = candidate
+    }
+
     var primaryRateSampledAt: Date?
     var mainRateSampledAt: Date?
     var sparkRateSampledAt: Date?
@@ -216,6 +275,7 @@ struct UsageSnapshot: Sendable, Equatable {
         QuotaSampleState.deadlines(sampledAt: mainRateSampledAt, resetsAt: sevenDayRate?.resetsAt)
             + QuotaSampleState.deadlines(sampledAt: primaryRateSampledAt, resetsAt: primaryRate?.resetsAt)
             + QuotaSampleState.deadlines(sampledAt: sparkRateSampledAt, resetsAt: sparkRate?.resetsAt)
+            + (skydiveQuota?.deadlines ?? [])
     }
 
     func quotaRunway(measuredVelocity: Double?, at now: Date = .now) -> QuotaRunway {

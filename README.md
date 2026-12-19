@@ -63,6 +63,8 @@ macOS 主要界面截图来自 1.0.33 的独立演示应用。同期对比动图
 
 菜单栏会显示当前 7 天额度剩余比例；点击后可快速查看额度、重置时间、平均回复速度、今日用量和权限提醒，并打开完整详情。
 
+macOS 菜单栏弹窗和健康报告也可显示 Skydive 额度。[共享套餐](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)显示 Codex 账户的 5 小时和 7 天剩余比例与重置时间，无法单独拆分 Skydive 消耗。[独立试用](https://help.openai.com/en/articles/20001753-skydive-holiday-promo)仅使用账户或本机会话中明确标为 Skydive 的额度记录。缺少记录时不推算剩余分钟，也不将独立额度计入 Codex 预测。
+
 <img src="docs/screenshots/menu-popover.png" width="320" alt="当前菜单栏摘要（演示数据）">
 
 ## 桌面小组件（WidgetKit）
