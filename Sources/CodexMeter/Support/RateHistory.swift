@@ -60,6 +60,13 @@ enum RateHistory {
 /// Local deltas are counted once per window. Only the interval between two
 /// observed percentages can be used to extrapolate a full quota.
 struct QuotaCycle: Equatable, Sendable {
+    static let windows = [10_080, 480]
+
+    // Local and live observations can disagree by seconds about the same reset.
+    // Compare with the first deadline so small shifts cannot accumulate.
+    private static func sameDeadline(_ lhs: Date, _ rhs: Date) -> Bool {
+        abs(lhs.timeIntervalSince(rhs)) < 60
+    }
     let minutes: Int
     let resetsAt: Date
     let start: Date
@@ -141,7 +148,7 @@ struct QuotaCycle: Equatable, Sendable {
             .map(\.occurredAt).filter { $0 <= now }).sorted()
         var rows: [QuotaCycle] = []
         let windows = Dictionary(grouping: local, by: \.minutes)
-        for minutes in Set(windows.keys).union(samples.map(\.minutes)) {
+        for minutes in Self.windows {
             let points = windows[minutes] ?? []
             let hasCanonical = points.contains { $0.limitID?.lowercased() == "codex" }
             // Older sessions may omit limit_id even when the live endpoint
@@ -167,7 +174,7 @@ struct QuotaCycle: Equatable, Sendable {
                 index += 1
                 // Parallel sessions may report the same account sample.
                 while index < relevant.count, relevant[index].date == point.date,
-                      relevant[index].resetsAt == point.resetsAt {
+                      sameDeadline(relevant[index].resetsAt, point.resetsAt) {
                     let next = relevant[index]
                     point.tokens += next.tokens
                     if let percent = next.used { point.used = max(point.used ?? 0, percent) }
@@ -183,11 +190,13 @@ struct QuotaCycle: Equatable, Sendable {
                 }
                 // A token-only delta may continue an observed window, never reopen one.
                 guard let percent = point.used else {
-                    if current?.resetsAt == point.resetsAt { current?.append(point) }
+                    if let deadline = current?.resetsAt, sameDeadline(deadline, point.resetsAt) {
+                        current?.append(point)
+                    }
                     continue
                 }
                 if var previous = current,
-                   previous.resetsAt != point.resetsAt || (percent == 0 && previous.used > 0)
+                   !sameDeadline(previous.resetsAt, point.resetsAt) || (percent == 0 && previous.used > 0)
                     || (previous.used == 100 && percent < 100) {
                     if point.date < previous.resetsAt { previous.resetAt = point.date }
                     rows.append(previous)

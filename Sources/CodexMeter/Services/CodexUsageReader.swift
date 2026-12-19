@@ -1080,7 +1080,7 @@ private struct QuotaEvent: Codable {
     }
 
     var shortWindow: RateWindow? {
-        [primaryRate, secondaryRate].compactMap { $0 }.first { [300, 480].contains($0.windowMinutes) }
+        [primaryRate, secondaryRate].compactMap { $0 }.first { $0.windowMinutes == 480 }
     }
 
     init?(payload: [String: Any], timestamp: Date) {

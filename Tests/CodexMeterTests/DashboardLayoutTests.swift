@@ -105,6 +105,12 @@ struct DashboardLayoutTests {
                     .defaultAppStorage(fixture.defaults)
                 try await render(view, name: "page-\(index + 1)", size: .init(width: 980, height: 640), dark: dark)
             }
+            let historyState = DashboardViewState()
+            historyState.synchronizeHistoryContext(store.context?.id)
+            historyState.showsAllHistoryCycles = true
+            let details = ScrollView { HistoryRecordsView(store: store, viewState: historyState) }
+                .defaultAppStorage(fixture.defaults)
+            try await render(details, name: "quota-details", size: .init(width: 910, height: 640), dark: dark)
             for id in ["general", "notifications", "api", "about"] {
                 fixture.defaults.set(id, forKey: SettingsView.selectedTabKey)
                 let view = SettingsView(store: store, accounts: accounts).defaultAppStorage(fixture.defaults)

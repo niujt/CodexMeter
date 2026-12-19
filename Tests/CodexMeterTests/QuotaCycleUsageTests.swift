@@ -121,15 +121,44 @@ struct QuotaCycleUsageTests {
         let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let end = now.addingTimeInterval(600)
-        let rows = try [line(-500, total: 40, reset: nil, short: (300, end, 0)),
-                        line(-400, total: 60, reset: nil, short: (300, end, 40)),
-                        line(-300, total: 20, reset: nil, short: (300, end, 100))]
+        let rows = try [line(-500, total: 40, reset: nil, short: (480, end, 0)),
+                        line(-400, total: 60, reset: nil, short: (480, end, 40)),
+                        line(-300, total: 20, reset: nil, short: (480, end, 100))]
         try rows.joined(separator: "\n").write(to: root.appendingPathComponent("b.jsonl"), atomically: true, encoding: .utf8)
         let snapshot = try await CodexUsageReader().load(now: now, codexHome: root)
         let rowsByCycle = QuotaCycle.history(local: snapshot.quotaCyclePoints, samples: [], resets: [], selectedLimit: nil, now: now)
-        #expect(rowsByCycle.map(\.minutes) == [300])
+        #expect(rowsByCycle.map(\.minutes) == [480])
         #expect(rowsByCycle.map(\.tokens) == [80])
         #expect(snapshot.rateTimeline.isEmpty)
+    }
+
+    @Test func ignoresFiveHourHistoryFromBothLocalAndLiveSamples() {
+        let unsupported = QuotaCyclePoint(date: now, minutes: 300, resetsAt: now.addingTimeInterval(600),
+                                          limitID: "codex", used: 20, tokens: 400)
+        let cycles = QuotaCycle.history(local: [unsupported, point(-60, 10, 100)], samples: [unsupported],
+                                        resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.minutes) == [10_080])
+    }
+
+    @Test func repeatedSecondLevelDeadlineChangesStayInOneWeekBeforeEarlyReset() throws {
+        let deadline = now.addingTimeInterval(3600)
+        var points = [point(-2000, 0, 0)]
+        for index in 0..<420 {
+            points.append(.init(date: now.addingTimeInterval(Double(index - 1000)), minutes: 10_080,
+                                resetsAt: deadline.addingTimeInterval(index.isMultiple(of: 2) ? -1 : 1),
+                                limitID: "codex", used: 55, tokens: 100_000))
+        }
+        points.append(point(-550, nil, 3_000_000))
+        points.append(point(-520, 74, 29_000_000))
+        let next = QuotaCyclePoint(date: now, minutes: 10_080, resetsAt: now.addingTimeInterval(604_800),
+                                   limitID: "codex", used: 0, tokens: 0)
+        let cycles = QuotaCycle.history(local: points, samples: [next], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.count == 2)
+        let old = try #require(cycles.last)
+        #expect(old.tokens == 74_000_000)
+        #expect(old.resetAt == now)
+        #expect(old.equivalent() == 100_000_000)
+        #expect(QuotaCycle.estimate(cycles) == 100_000_000)
     }
 
     private func point(_ offset: Double, _ percent: Double?, _ tokens: Int) -> QuotaCyclePoint {

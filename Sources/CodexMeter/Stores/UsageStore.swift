@@ -410,7 +410,7 @@ final class UsageStore {
 
     func cycleSamples() -> [QuotaCyclePoint] {
         guard let scope = context?.quotaScope else { return [] }
-        return [10_080, 480, 300].flatMap { minutes in
+        return QuotaCycle.windows.flatMap { minutes in
             RateHistory.samples(scope: scope, defaults: defaults, minutes: minutes).compactMap { sample -> QuotaCyclePoint? in
                 guard sample.date >= scope.since else { return nil }
                 return QuotaCyclePoint(date: sample.date, minutes: minutes, resetsAt: sample.resetsAt,
@@ -423,7 +423,7 @@ final class UsageStore {
         guard let scope else { return }
         QuotaRateCache.save(snapshot, scope: scope, defaults: defaults, now: now)
         if let live = pendingQuota {
-            for case let rate? in [live.primary, live.secondary] where [300, 480].contains(rate.windowMinutes) {
+            for case let rate? in [live.primary, live.secondary] where rate.windowMinutes == 480 {
                 RateHistory.append(rate, sampledAt: live.sampledAt, scope: scope, defaults: defaults, now: now)
             }
         }
