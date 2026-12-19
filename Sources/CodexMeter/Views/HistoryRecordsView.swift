@@ -255,7 +255,7 @@ private struct QuotaCyclePanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 9) {
                 GridRow {
-                    Text("近 30 天").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("额度周期").frame(maxWidth: .infinity, alignment: .leading)
                     Text("剩余额度")
                     Text("本机已用 Token").gridColumnAlignment(.trailing)
                     Text("满额 Token").gridColumnAlignment(.trailing)
@@ -265,7 +265,7 @@ private struct QuotaCyclePanel: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, cycle in
                     FlatDivider().gridCellUnsizedAxes(.horizontal)
                     GridRow {
-                        Text("\(stamp(cycle.start)) – \(stamp(cycle.sampledAt))")
+                        Text("\(stamp(cycle.start)) – \(periodEnd(cycle))")
                             .help("计划重置 \(stamp(cycle.resetsAt))")
                         Text("\(percent(cycle.initialUsed)) → \(percent(cycle.used))")
                         Text(tokens(cycle.tokens)).help("\(cycle.tokens.formatted()) Token")
@@ -279,7 +279,7 @@ private struct QuotaCyclePanel: View {
                 }
             }
             FlatDivider()
-            Text("按近 30 天本机 Token 用量和账户实际消耗的额度折算，提前重置也计入。多台设备共用时，估算可能偏低。")
+            Text("每次重置单独计为一期，按期初和期末的额度差折算。近 30 天的估算包含本机留存的归档用量。")
         }
         .padding(.top, 12)
         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -298,6 +298,12 @@ private struct QuotaCyclePanel: View {
 
     private func stamp(_ date: Date) -> String {
         date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+    }
+
+    private func periodEnd(_ cycle: QuotaCycle) -> String {
+        if cycle.used == 100 { return stamp(cycle.sampledAt) }
+        if let reset = cycle.resetAt { return stamp(reset) }
+        return cycle.resetsAt <= .now ? stamp(cycle.resetsAt) : "至今"
     }
 
     @ViewBuilder private func status(_ cycle: QuotaCycle) -> some View {

@@ -213,7 +213,7 @@ struct RateTimelineEvent: Sendable, Equatable {
 
 /// A local token delta and/or a quota sample. The same delta can apply to both
 /// windows, but never contributes twice within a window.
-struct QuotaCyclePoint: Equatable, Sendable {
+struct QuotaCyclePoint: Hashable, Sendable {
     let date: Date
     let minutes: Int
     let resetsAt: Date

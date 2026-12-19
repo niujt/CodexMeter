@@ -153,7 +153,7 @@ struct QuotaCycleUsageTests {
         let next = QuotaCyclePoint(date: now, minutes: 10_080, resetsAt: now.addingTimeInterval(604_800),
                                    limitID: "codex", used: 0, tokens: 0)
         let cycles = QuotaCycle.history(local: points, samples: [next], resets: [], selectedLimit: "codex", now: now)
-        #expect(cycles.count == 2)
+        #expect(cycles.count == 1)
         let old = try #require(cycles.last)
         #expect(old.tokens == 74_000_000)
         #expect(old.resetAt == now)
@@ -180,10 +180,9 @@ struct QuotaCycleUsageTests {
         #expect(QuotaCycle.estimate(cycles) == 453)
     }
 
-    @Test func insufficientAndNonMonotonicSamplesAreNotExtrapolated() {
+    @Test func insufficientAndFlatSamplesAreNotExtrapolated() {
         let cases = [
             [point(-20, 42, 1_000), point(-10, 42, 30)],
-            [point(-20, 0, 0), point(-18, 51, 20), point(-12, 50, 20), point(-10, 100, 50)],
             [point(-15, 0, 0), point(-10, 100, 0)],
             [point(-10, 100, 100)]
         ]
@@ -192,6 +191,80 @@ struct QuotaCycleUsageTests {
             #expect(cycles.count == 1)
             #expect(QuotaCycle.estimate(cycles) == nil)
         }
+    }
+
+    @Test func floatingFullBalancePollsAreNotUsagePeriods() {
+        let polls = (1...4).map { index in
+            let date = now.addingTimeInterval(Double(-900 * index))
+            return QuotaCyclePoint(date: date, minutes: 10_080, resetsAt: date.addingTimeInterval(604_800),
+                                   limitID: "codex", used: 0)
+        }
+        #expect(QuotaCycle.history(local: [], samples: polls, resets: [], selectedLimit: "codex", now: now).isEmpty)
+        let end = now.addingTimeInterval(604_740)
+        let first = QuotaCyclePoint(date: now.addingTimeInterval(-60), minutes: 10_080, resetsAt: end,
+                                    limitID: "codex", used: 0, tokens: 10)
+        let last = QuotaCyclePoint(date: now, minutes: 10_080, resetsAt: end, limitID: "codex", used: 20, tokens: 90)
+        let cycles = QuotaCycle.history(local: [first, last], samples: polls, resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.start) == [first.date])
+        #expect(QuotaCycle.estimate(cycles) == 500)
+    }
+
+    @Test func usesPeriodEndpointsDespiteIntermediateQuotaCorrectionsAndClockDrift() throws {
+        let drift = QuotaCyclePoint(date: now.addingTimeInterval(-18), minutes: 10_080,
+                                    resetsAt: now.addingTimeInterval(3750), limitID: "codex", used: 49, tokens: 40)
+        let points = [point(-60, 0, 0), point(-40, 51, 500), drift, point(-10, 59, 271)]
+        let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.count == 1)
+        let cycle = try #require(cycles.first)
+        #expect(cycle.tokens == 811)
+        #expect(cycle.consumedPercent == 59)
+        #expect(cycle.equivalent() == 1_375)
+        #expect(QuotaCycle.estimate(cycles) == 1_375)
+    }
+
+    @Test func aLateReportFromTheOldWindowDoesNotReopenIt() {
+        let end = now.addingTimeInterval(604_780)
+        let first = QuotaCyclePoint(date: now.addingTimeInterval(-20), minutes: 10_080, resetsAt: end,
+                                    limitID: "codex", used: 0, tokens: 10)
+        let last = QuotaCyclePoint(date: now, minutes: 10_080, resetsAt: end, limitID: "codex", used: 20, tokens: 80)
+        let points = [point(-100, 0, 0), point(-60, 61, 610), first, point(-10, 62, 10), last]
+        let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [100, 610])
+        #expect(cycles.map(\.used) == [20, 61])
+    }
+
+    @Test func cachedArchiveSegmentsContributeOnceWithoutRestoringLiveQuota() async throws {
+        let base = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
+        let root = base.appendingPathComponent(".codex")
+        let archive = root.appendingPathComponent("archived_sessions")
+        let cache = base.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        let deadline = now.addingTimeInterval(600)
+        let header = #"{"type":"session_meta","payload":{"id":"shared","cwd":"/demo"}}"#
+        let first = try line(-500, total: 20, reset: deadline, used: 0)
+        let last = try line(-200, total: 970, reset: deadline, used: 97)
+        let files = ["one", "copy", "two"].map { archive.appendingPathComponent($0 + ".jsonl") }
+        for (file, content) in zip(files, [[header, first], [header, first], [header, first, last]]) {
+            try content.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        let cold = try await CodexUsageReader(cacheDirectory: cache).load(now: now, codexHome: root)
+        #expect(cold.quotaCyclePoints.map(\.tokens).reduce(0, +) == 970)
+        for file in files {
+            try FileManager.default.moveItem(at: file, to: base.appendingPathComponent(file.lastPathComponent))
+        }
+        let reader = CodexUsageReader(cacheDirectory: cache)
+        let saved = try await reader.load(now: now, codexHome: root)
+        #expect(saved.mainMenuRate == nil)
+        #expect(saved.primaryRate == nil)
+        let cycles = QuotaCycle.history(local: saved.quotaCyclePoints, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [970])
+        #expect(QuotaCycle.estimate(cycles) == 1_000)
+        let scoped = try await reader.load(now: now, codexHome: root, quotaSince: now.addingTimeInterval(-100))
+        #expect(scoped.quotaCyclePoints.isEmpty)
+        try FileManager.default.moveItem(at: base.appendingPathComponent("two.jsonl"), to: files[2])
+        let restored = try await reader.load(now: now, codexHome: root)
+        #expect(restored.mainMenuRate?.usedPercent == 97)
+        #expect(restored.quotaCyclePoints.map(\.tokens).reduce(0, +) == 970)
     }
 
     @Test func estimatesAtTwentySixPercentRemainingAndIncludesSmallPartialCycles() {

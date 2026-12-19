@@ -329,6 +329,19 @@ actor CodexUsageReader {
         var models: [String: ModelAccumulator] = [:]
         var daily: [Date: Int] = [:]
         var presentSessionIDs = Set<String>()
+        var cyclePointsBySession: [String: [QuotaCyclePoint]] = [:]
+
+        func collectCyclePoints(_ points: [QuotaCyclePoint], sessionID: String) {
+            guard !points.isEmpty else { return }
+            // A session can span multiple files. Keep distinct segments, but
+            // count an identical observation copied between files only once.
+            if let previous = cyclePointsBySession[sessionID] {
+                let seen = Set(previous)
+                cyclePointsBySession[sessionID]?.append(contentsOf: points.filter { !seen.contains($0) })
+            } else {
+                cyclePointsBySession[sessionID] = points
+            }
+        }
 
         func accumulateUsage(_ value: FileContribution, projectPath: String, session: ProjectSessionIdentity,
                              status: ProjectModelSessionUsage.Status) {
@@ -454,7 +467,7 @@ actor CodexUsageReader {
                 let fingerprint = try scannedFingerprints[file.path] ?? fileFingerprint(for: file)
                 if !force, let cached = fileCache[file.path], !cached.needsReparse, cached.fingerprint == fingerprint {
                     summary = displayedSummary(cached)
-                    reusableContribution = reusable[file.path]
+                    if aggregateFingerprints[file.path] != nil { reusableContribution = reusable[file.path] }
                     reusedFileCount += 1
                 } else {
                     parsedFileCount += 1
@@ -512,7 +525,7 @@ actor CodexUsageReader {
 
             if let date = contribution.nextChange { recordFutureChange(at: date) }
             for (cycle, tokens) in contribution.cycleTokens { cycleTokens[cycle, default: 0] += tokens }
-            snapshot.quotaCyclePoints.append(contentsOf: contribution.cyclePoints)
+            collectCyclePoints(contribution.cyclePoints, sessionID: session.id)
 
             for sample in contribution.samples {
                 observeRateEvent(sample.event)
@@ -550,7 +563,8 @@ actor CodexUsageReader {
         if !files.isEmpty, failedFiles == files.count {
             throw UsageReadError.unavailable("所有会话文件均读取失败，已保留上次成功结果。")
         }
-        for (path, cached) in missingArchives {
+        for path in missingArchives.keys.sorted() {
+            guard let cached = missingArchives[path] else { continue }
             let summary = cached.fragmentSummary ?? cached.summary
             let session = ProjectSessionIdentity(path: path, sessionID: summary.sessionID)
             if presentSessionIDs.contains(session.id) {
@@ -559,7 +573,11 @@ actor CodexUsageReader {
                 dirtyCachePaths.remove(path)
                 cacheManifestChanged = true
             } else {
-                let deleted = project(summary, period: period, deleted: true)
+                let previous = aggregateFingerprints[path] == nil ? reusable[path] : nil
+                let deleted = previous ?? project(summary, period: period, deleted: true)
+                contributions[path] = deleted
+                if let date = deleted.nextChange { recordFutureChange(at: date) }
+                collectCyclePoints(deleted.cyclePoints, sessionID: session.id)
                 accumulateUsage(deleted, projectPath: summary.project, session: session, status: .deleted)
             }
         }
@@ -567,6 +585,10 @@ actor CodexUsageReader {
             snapshot.readWarning = "部分数据不完整：\(failedFiles) 个文件读取失败，\(malformedLines) 条记录无法解析；读取失败的文件优先沿用缓存。"
         }
 
+        // Publish history only after reconciling live files and cached archives.
+        for key in cyclePointsBySession.keys.sorted() {
+            snapshot.quotaCyclePoints.append(contentsOf: cyclePointsBySession[key] ?? [])
+        }
         finalizedSnapshotCount += 1
         var result = finalizedSnapshot()
         if result.readWarning == nil {
@@ -617,7 +639,8 @@ actor CodexUsageReader {
                 result.monthUsage = result.monthUsage + usage
             }
         }
-        guard !deleted else { return result }
+        // Cached archives still contribute historical deltas. They must never
+        // become the source of a current menu balance or a live rate sample.
         aggregatedQuotaEntryCount += summary.quotaUsage.count + summary.quotaSamples.count
         // Include the beginning of a weekly cycle crossing the history boundary.
         let historyStart = max(period.quotaSince, period.thirtyDaysAgo.addingTimeInterval(-7 * 86_400))
@@ -626,7 +649,7 @@ actor CodexUsageReader {
             if key.date > period.now {
                 result.noteFutureChange(at: key.date)
             } else {
-                if key.cycle.shortMinutes == nil { result.cycleTokens[key.cycle, default: 0] += usage.total }
+                if !deleted, key.cycle.shortMinutes == nil { result.cycleTokens[key.cycle, default: 0] += usage.total }
                 if key.date >= historyStart, usage.total > 0 {
                     points[key] = key.point(tokens: usage.total)
                 }
@@ -648,7 +671,7 @@ actor CodexUsageReader {
                     points[key, default: key.point()].used = rate.usedPercent
                 }
             }
-            guard let window = event.weeklyWindow else { continue }
+            guard !deleted, let window = event.weeklyWindow else { continue }
             let cycle = QuotaCycleKey(event, window)
             let series = QuotaSeriesKey(cycle: cycle, model: sample.model)
             if latest[series].map({ $0.sample.event.timestamp < event.timestamp }) ?? true {
