@@ -245,10 +245,51 @@ final class MenuBarQuotaRenderer {
     }
 }
 
+/// AppKit routes clicks in other apps and clicks in our own windows separately.
+@MainActor
+final class PopoverClickMonitor {
+    private var local: Any?
+    private var global: Any?
+
+    func start(popover: NSPopover, anchor: NSView) {
+        stop()
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        global = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak popover] _ in
+            popover?.performClose(nil)
+        }
+        local = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak popover, weak anchor] event in
+            guard let popover, let window = event.window,
+                  Self.isOutside(window, popover: popover.contentViewController?.view.window,
+                                 anchor: anchor?.window) else { return event }
+            popover.performClose(nil)
+            return event
+        }
+    }
+
+    static func isOutside(_ window: NSWindow, popover: NSWindow?, anchor: NSWindow?) -> Bool {
+        // Let the status button toggle once, and leave menus and child panels interactive.
+        guard window !== anchor, window.canBecomeMain || window.styleMask.contains(.titled) else { return false }
+        var current: NSWindow? = window
+        while let candidate = current {
+            if candidate === popover { return false }
+            current = candidate.parent
+        }
+        return true
+    }
+
+    func stop() {
+        if let local { NSEvent.removeMonitor(local) }
+        if let global { NSEvent.removeMonitor(global) }
+        local = nil
+        global = nil
+    }
+}
+
 @MainActor
 private final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
+    private let popoverClicks = PopoverClickMonitor()
     private let sharedStore = UsageStore.shared
     private let permissionStore = PermissionStore.shared
     private lazy var popoverController = NSHostingController(
@@ -417,7 +458,19 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSPopove
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { scheduleRefreshTimer() }
-    func applicationDidResignActive(_ notification: Notification) { scheduleRefreshTimer() }
+    func applicationDidResignActive(_ notification: Notification) {
+        if popover.isShown { popover.performClose(nil) }
+        scheduleRefreshTimer()
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        guard let button = statusItem.button else { return }
+        popoverClicks.start(popover: popover, anchor: button)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        popoverClicks.stop()
+    }
 
     func popoverDidClose(_ notification: Notification) {
         if let store {

@@ -5,6 +5,47 @@ import Testing
 
 @MainActor
 struct PopoverAppearanceTests {
+    @Test func outsideClicksDismissOnceWithoutClosingForTheAnchorOrMenus() throws {
+        _ = NSApplication.shared
+        final class TestPopover: NSPopover {
+            var dismissals = 0
+            override func performClose(_ sender: Any?) { dismissals += 1 }
+        }
+        func window(_ style: NSWindow.StyleMask = .titled) -> NSWindow {
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 100),
+                     styleMask: style, backing: .buffered, defer: false)
+        }
+        let content = window()
+        let anchor = window()
+        let menu = window(.borderless)
+        let dashboard = window()
+        let popover = TestPopover()
+        let host = NSViewController()
+        host.view = NSView(frame: content.frame)
+        popover.contentViewController = host
+        content.contentView = host.view
+        let monitor = PopoverClickMonitor()
+        defer { monitor.stop() }
+        let button = try #require(anchor.contentView)
+        monitor.start(popover: popover, anchor: button)
+        monitor.start(popover: popover, anchor: button)
+        func click(_ target: NSWindow) throws {
+            let event: NSEvent? = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: target.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            NSApp.sendEvent(try #require(event))
+        }
+        try click(content)
+        try click(anchor)
+        try click(menu)
+        #expect(popover.dismissals == 0)
+        try click(dashboard)
+        #expect(popover.dismissals == 1)
+        monitor.stop()
+        try click(dashboard)
+        #expect(popover.dismissals == 1)
+    }
+
     @Test func permissionHistoryScrollsBeyondTheLatestTwoRequests() async throws {
         _ = NSApplication.shared
         let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.PermissionList." + UUID().uuidString))
