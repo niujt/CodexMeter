@@ -6,13 +6,17 @@ struct QuotaCycleUsageTests {
     private let now = Date(timeIntervalSince1970: 1_791_000_000)
 
     private func line(_ offset: Double, total: Int, reset: Date?, used: Int = 10,
-                      model: String = "main", limit: String = "codex") throws -> String {
+                      model: String = "main", limit: String = "codex", short: (Int, Date, Int)? = nil) throws -> String {
         var payload: [String: Any] = ["type": "token_count", "info": [
             "total_token_usage": ["total_tokens": total, "input_tokens": total]]]
+        var limits: [String: Any] = ["limit_id": limit]
         if let reset {
-            payload["rate_limits"] = ["limit_id": limit, "primary": [
-                "used_percent": used, "window_minutes": 10_080, "resets_at": reset.timeIntervalSince1970]]
+            limits["primary"] = ["used_percent": used, "window_minutes": 10_080, "resets_at": reset.timeIntervalSince1970]
         }
+        if let (minutes, end, percent) = short {
+            limits["secondary"] = ["used_percent": percent, "window_minutes": minutes, "resets_at": end.timeIntervalSince1970]
+        }
+        if limits.count > 1 { payload["rate_limits"] = limits }
         let date = ISO8601DateFormatter().string(from: now.addingTimeInterval(offset))
         let context: [String: Any] = ["timestamp": date, "type": "turn_context", "payload": ["model": model]]
         let event: [String: Any] = ["timestamp": date, "type": "event_msg", "payload": payload]
@@ -38,6 +42,11 @@ struct QuotaCycleUsageTests {
         #expect(first.rateTimeline.count == 2)
         #expect(first.rateTimeline.first { $0.resetsAt == resetA }?.tokens == 150)
         #expect(first.rateTimeline.first { $0.resetsAt == resetB }?.tokens == 130)
+        let cycles = QuotaCycle.history(local: first.quotaCyclePoints, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [130, 150])
+        #expect(cycles.last?.resetAt == now.addingTimeInterval(-400))
+        #expect(cycles.last?.equivalent() == 500)
+        #expect(QuotaCycle.estimate(cycles) == 900)
         let repeated = try await reader.load(now: now, codexHome: root)
         #expect(repeated == first)
         let handle = try FileHandle(forWritingTo: file)
@@ -69,7 +78,122 @@ struct QuotaCycleUsageTests {
         let snapshot = try await reader.load(now: now, codexHome: root, quotaSince: now.addingTimeInterval(-500))
         #expect(snapshot.rateTimeline.count == 1)
         #expect(snapshot.rateTimeline.first?.tokens == 40)
+        let cycles = QuotaCycle.history(local: snapshot.quotaCyclePoints, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [40])
         let later = try await reader.load(now: now.addingTimeInterval(100), codexHome: root, quotaSince: now.addingTimeInterval(-500))
         #expect(later.rateTimeline.first?.tokens == 70)
+    }
+
+    @Test func weeklyAndShortWindowsShareDeltasButResetIndependently() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let end = now.addingTimeInterval(3600)
+        let next = end.addingTimeInterval(28_800)
+        let rows = try [
+            line(-900, total: 0, reset: end, used: 0, short: (480, end, 0)),
+            line(-800, total: 250, reset: end, used: 20, short: (480, end, 100)),
+            line(-700, total: 280, reset: end, used: 25, short: (480, next, 0)),
+            line(-600, total: 510, reset: nil),
+            line(-500, total: 550, reset: end, used: 60, short: (480, next, 60)),
+            line(-400, total: 650, reset: end, used: 90, limit: "skydive", short: (480, next, 90)),
+            line(-300, total: 750, reset: nil),
+            line(-200, total: 850, reset: end, used: 100, short: (480, next, 100))
+        ]
+        try rows.joined(separator: "\n").write(to: sessions.appendingPathComponent("a.jsonl"), atomically: true, encoding: .utf8)
+        let cache = root.appendingPathComponent("cache")
+        let snapshot = try await CodexUsageReader(cacheDirectory: cache).load(now: now, codexHome: root)
+        let cycles = QuotaCycle.history(local: snapshot.quotaCyclePoints, samples: [], resets: [], selectedLimit: "codex", now: now)
+        let weekly = cycles.filter { $0.minutes == 10_080 }
+        let short = cycles.filter { $0.minutes == 480 }
+        #expect(weekly.map(\.tokens) == [650])
+        #expect(QuotaCycle.estimate(weekly) == 650)
+        #expect(short.map(\.tokens) == [400, 250])
+        #expect(QuotaCycle.estimate(short) == 325)
+        #expect(snapshot.rateTimeline.map(\.tokens) == [650])
+        #expect(snapshot.allTime.total == 850)
+        let restarted = CodexUsageReader(cacheDirectory: cache)
+        #expect(try await restarted.load(now: now, codexHome: root) == snapshot)
+        #expect(await restarted.reusedFileCount == 1)
+    }
+
+    @Test func shortOnlyWindowAndCounterResetNeverCreateWeeklyHistory() async throws {
+        let root = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let end = now.addingTimeInterval(600)
+        let rows = try [line(-500, total: 40, reset: nil, short: (300, end, 0)),
+                        line(-400, total: 60, reset: nil, short: (300, end, 40)),
+                        line(-300, total: 20, reset: nil, short: (300, end, 100))]
+        try rows.joined(separator: "\n").write(to: root.appendingPathComponent("b.jsonl"), atomically: true, encoding: .utf8)
+        let snapshot = try await CodexUsageReader().load(now: now, codexHome: root)
+        let rowsByCycle = QuotaCycle.history(local: snapshot.quotaCyclePoints, samples: [], resets: [], selectedLimit: nil, now: now)
+        #expect(rowsByCycle.map(\.minutes) == [300])
+        #expect(rowsByCycle.map(\.tokens) == [80])
+        #expect(snapshot.rateTimeline.isEmpty)
+    }
+
+    private func point(_ offset: Double, _ percent: Double?, _ tokens: Int) -> QuotaCyclePoint {
+        .init(date: now.addingTimeInterval(offset), minutes: 10_080, resetsAt: now.addingTimeInterval(3600),
+              limitID: "codex", used: percent, tokens: tokens)
+    }
+
+    @Test func splitsRedemptionsAndReturnsToFullEvenWhenDeadlineIsUnchanged() {
+        let points = [point(-90, 0, 0), point(-80, 50, 200), point(-70, 60, 100),
+                      point(-50, 15, 30), point(-40, 45, 120), point(-30, 0, 0),
+                      point(-20, 90, 400), point(-15, nil, 40), point(-5, nil, 200)]
+        let events = [ResetHistoryEvent(id: "grant", kind: "granted", occurredAt: now.addingTimeInterval(-75)),
+                      ResetHistoryEvent(id: "reset", kind: "redeemed", occurredAt: now.addingTimeInterval(-60))]
+        let cycles = QuotaCycle.history(local: points.reversed(), samples: [point(-10, 100, 0)],
+                                        resets: events, selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [440, 150, 300])
+        #expect(cycles.map { $0.equivalent() } == [440, 400, 500])
+        #expect(cycles.last?.resetAt == events.last?.occurredAt)
+        #expect(QuotaCycle.estimate(cycles) == 453)
+    }
+
+    @Test func insufficientAndNonMonotonicSamplesAreNotExtrapolated() {
+        let cases = [
+            [point(-20, 42, 1_000), point(-10, 42, 30)],
+            [point(-20, 0, 0), point(-18, 51, 20), point(-12, 50, 20), point(-10, 100, 50)],
+            [point(-15, 0, 0), point(-10, 100, 0)],
+            [point(-10, 100, 100)]
+        ]
+        for points in cases {
+            let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
+            #expect(cycles.count == 1)
+            #expect(QuotaCycle.estimate(cycles) == nil)
+        }
+    }
+
+    @Test func estimatesAtTwentySixPercentRemainingAndIncludesSmallPartialCycles() {
+        let reset = ResetHistoryEvent(id: "reset", kind: "used", occurredAt: now.addingTimeInterval(-35))
+        let points = [point(-60, 0, 0), point(-40, 74, 74_000_000),
+                      point(-20, 42, 1_000), point(-10, 49, 3_500_000)]
+        let cycles = QuotaCycle.history(local: points, samples: [], resets: [reset], selectedLimit: "codex", now: now)
+        #expect(cycles.map { $0.equivalent() } == [50_000_000, 100_000_000])
+        #expect(cycles.last?.resetAt == reset.occurredAt)
+        #expect(QuotaCycle.estimate(cycles) == 95_679_012)
+    }
+
+    @Test func excludesOnlyUnmatchedConsumptionAfterIdleAndPreservesRawComparison() throws {
+        let points = [point(-2000, 0, 0), point(-1800, 30, 30_000_000), point(-1750, 30, 0),
+                      point(-80, 74, 24_000_000)]
+        let cycles = QuotaCycle.history(local: points, samples: [point(-600, 50, 0)],
+                                        resets: [], selectedLimit: "codex", now: now)
+        let cycle = try #require(cycles.first)
+        #expect(cycle.tokens == 54_000_000)
+        #expect(cycle.unmatchedPercent == 20)
+        #expect(cycle.equivalent() == 100_000_000)
+        #expect(QuotaCycle.estimate(cycles) == 100_000_000)
+        #expect(QuotaCycle.estimate(cycles, excludingIdle: false) == 72_972_973)
+        #expect(cycle.equivalent(excludingIdle: false) == 72_972_973)
+    }
+
+    @Test func delayedQuotaChangesAndFlatSamplesKeepLocalTokenDeltas() {
+        let points = [point(-2000, 0, 0), point(-1800, 10, 100), point(-1600, 15, 0),
+                      point(-1500, nil, 150), point(-1000, 15, 0), point(-600, 25, 0)]
+        let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.first?.unmatchedPercent == 0)
+        #expect(QuotaCycle.estimate(cycles) == 1_000)
     }
 }

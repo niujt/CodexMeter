@@ -17,36 +17,22 @@ struct HistoryRecordsView: View {
             records: store.snapshot.recentRecords, range: range,
             model: viewState.historyModel, project: viewState.historyProject, calendar: calendar
         )
-        let rateTimeline = store.snapshot.rateTimeline.filter { range.contains($0.date) }
         VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "历史记录", subtitle: "按小时、模型和工作目录汇总 Token 增量，不保存或展示会话正文。", store: store)
+            HStack {
+                PageHeader(title: "历史记录", subtitle: "按额度周期和小时统计本机 Token，不保存会话正文。", store: store)
+                Spacer()
+                Picker("范围", selection: $viewState.historyRange) {
+                    ForEach(HistoryRange.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+            }
+            DashboardPanel {
+                QuotaCyclePanel(store: store, range: range, expanded: $viewState.showsAllHistoryCycles)
+                    .id(store.context?.id)
+            }
             DashboardPanel {
                 ResetHistoryView(store: store)
             }
             DashboardPanel { filters(history) }
-            if !rateTimeline.isEmpty {
-                DashboardPanel {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Label("7 天额度周期时间线", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.headline)
-                            Spacer()
-                            Text("按重置周期合并 · 仅本机记录")
-                                .font(.caption)
-                                .foregroundStyle(DashboardPalette.secondaryInk)
-                        }
-                        ForEach(Array(rateTimeline.prefix(viewState.showsAllHistoryCycles ? rateTimeline.count : 10).enumerated()), id: \.offset) { index, event in
-                            ResetTimelineRow(event: event, isLatest: index == 0 && event.resetsAt > .now)
-                        }
-                        if rateTimeline.count > 10 {
-                            Button(viewState.showsAllHistoryCycles ? "收起" : "更多（剩余 \(rateTimeline.count - 10) 个）") {
-                                viewState.showsAllHistoryCycles.toggle()
-                            }
-                            .buttonStyle(.plain).foregroundStyle(DashboardPalette.secondaryInk)
-                        }
-                    }
-                }
-            }
             if history.days.isEmpty {
                 ContentUnavailableView {
                     Label("没有符合条件的本地记录", systemImage: "clock.badge.questionmark")
@@ -91,9 +77,6 @@ struct HistoryRecordsView: View {
 
     private func filters(_ history: HistoryRecordsPresentation) -> some View {
         HStack(spacing: 12) {
-            Picker("范围", selection: $viewState.historyRange) {
-                ForEach(HistoryRange.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
             Picker("模型", selection: $viewState.historyModel) {
                 Text("全部模型").tag(nil as String?)
                 ForEach(history.models, id: \.self) { model in
@@ -189,41 +172,153 @@ struct HistoryRecordsPresentation {
     }
 }
 
-private struct ResetTimelineRow: View {
-    let event: RateTimelineEvent
-    let isLatest: Bool
+private struct QuotaCyclePanel: View {
+    let store: UsageStore
+    let range: ClosedRange<Date>
+    @Binding var expanded: Bool
+    @State private var minutes = 10_080
+    @State private var cycles: [QuotaCycle] = []
+    @AppStorage("codexMeter.quotaCycles.excludeIdle") private var excludeIdle = true
 
-    private var used: Int { Int(event.usedPercent.rounded()) }
-    private var remaining: Int { max(0, 100 - used) }
+    private struct Input: Equatable, Sendable {
+        let points: [QuotaCyclePoint]
+        let limit: String?
+        let resets: [ResetHistoryEvent]
+        let refreshed: Date?
+
+        func compute(samples: [QuotaCyclePoint]) async -> [QuotaCycle] {
+            QuotaCycle.history(local: points, samples: samples, resets: resets, selectedLimit: limit, now: .now)
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: isLatest ? "clock.arrow.circlepath" : "circle.fill")
-                .font(.callout)
-                .foregroundStyle(isLatest ? DashboardPalette.quotaColor(.green) : DashboardPalette.secondaryInk)
-                .frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(isLatest ? "当前额度周期" : "已观察到的额度周期")
-                    .font(.callout.weight(.semibold))
-                Text("本周期累计 \(UsageFormatters.tokens(event.tokens)) Token · 本机已记录")
-                    .font(.callout.monospacedDigit().weight(.medium))
-                    .help("按本地 Token 增量统计；重置时间改变后单独累计，不包含其他设备或未记录的使用量。")
-                Text("最近采样 \(event.date.formatted(.dateTime.month().day().hour().minute())) · 已用 \(used)% · 剩余 \(remaining)%")
-                    .font(.caption)
-                    .foregroundStyle(DashboardPalette.secondaryInk)
+        let input = Input(points: store.snapshot.quotaCyclePoints, limit: store.snapshot.selectedRateLimitID,
+                          resets: store.resetHistory.events, refreshed: store.lastSuccessfulRefresh)
+        let options = Set(cycles.map(\.minutes)).union([10_080]).sorted(by: >)
+        let rows = cycles.filter { $0.minutes == minutes && range.contains($0.sampledAt) }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("额度周期统计", systemImage: "arrow.triangle.2.circlepath").font(.headline)
+                Spacer()
+                if options.count > 1 {
+                    Picker("额度窗口", selection: $minutes) {
+                        ForEach(options, id: \.self) { value in
+                            Text(value == 10_080 ? "7 天" : "\(value / 60) 小时").tag(value)
+                        }
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: CGFloat(options.count * 78))
+                } else {
+                    Text("7 天额度").font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 3) {
-                Text("重置时间")
-                    .font(.caption2)
-                    .foregroundStyle(DashboardPalette.secondaryInk)
-                Text(event.resetsAt.formatted(.dateTime.month().day().hour().minute()))
-                    .font(.caption.monospacedDigit().weight(.semibold))
+            if rows.isEmpty {
+                Text("所选时段内暂无额度采样。记录到额度和 Token 后，这里会按重置时间分期统计。")
+                    .foregroundStyle(DashboardPalette.secondaryInk).font(.callout).padding(.vertical, 6)
+            } else {
+                summary(rows)
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
+                    GridRow {
+                        Text("采样区间").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("剩余额度")
+                        Text("本机 Token").frame(minWidth: 106, alignment: .trailing).gridColumnAlignment(.trailing)
+                        Text("满额推算").frame(minWidth: 114, alignment: .trailing).gridColumnAlignment(.trailing)
+                        Text("周期状态").gridColumnAlignment(.trailing)
+                    }
+                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                    ForEach(Array(rows.prefix(expanded ? rows.count : 5).enumerated()), id: \.offset) { _, cycle in
+                        FlatDivider().gridCellUnsizedAxes(.horizontal)
+                        GridRow {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(stamp(cycle.start)) – \(stamp(cycle.sampledAt))")
+                                Text("计划重置 \(stamp(cycle.resetsAt))")
+                                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(percent(cycle.initialUsed)) → \(percent(cycle.used))")
+                                Capsule().fill(DashboardPalette.divider)
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(DashboardPalette.chart)
+                                            .frame(width: 134 * max(0, cycle.used - cycle.initialUsed) / 100)
+                                    }
+                                    .frame(width: 134, height: 4)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(cycle.tokens.formatted()).textSelection(.enabled)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(capacity(cycle)).fontWeight(.medium).textSelection(.enabled)
+                                if cycle.unmatchedPercent > 0 {
+                                    Text("\(excludeIdle ? "排除" : "包含") \(cycle.unmatchedPercent.formatted(.number.precision(.fractionLength(0...2)))) 个百分点")
+                                        .font(.caption).foregroundStyle(DashboardPalette.quotaColor(.yellow))
+                                }
+                            }
+                            status(cycle)
+                        }
+                        .font(.callout.monospacedDigit())
+                    }
+                }
+                if rows.count > 5 {
+                    Button(expanded ? "收起" : "查看全部 \(rows.count) 个周期") { expanded.toggle() }
+                        .buttonStyle(.plain).foregroundStyle(DashboardPalette.secondaryInk)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("排除无本机用量时段", isOn: $excludeIdle).toggleStyle(.checkbox).font(.callout)
+                Text("本机至少 5 分钟没有新增 Token，且上次额度消耗后没有本机增量时，排除这段额度下降。多台机器同时使用仍可能低估。")
+                Text("满额预测按各期本机 Token 增量与额度消耗比例加权，包含提前重置和进行中的周期。")
+            }
+            .font(.caption).foregroundStyle(DashboardPalette.secondaryInk).fixedSize(horizontal: false, vertical: true)
+        }
+        .task(id: input) {
+            let result = await input.compute(samples: store.cycleSamples())
+            guard !Task.isCancelled else { return }
+            cycles = result
+            if !result.contains(where: { $0.minutes == minutes }) {
+                minutes = result.map(\.minutes).max() ?? 10_080
             }
         }
-        .padding(.vertical, 7)
-        .overlay(alignment: .bottom) {
-            if !isLatest { FlatDivider() }
+        .onChange(of: minutes) { expanded = false }
+    }
+
+    private func summary(_ rows: [QuotaCycle]) -> some View {
+        let count = rows.filter { $0.equivalent(excludingIdle: excludeIdle) != nil }.count
+        let estimate = QuotaCycle.estimate(rows, excludingIdle: excludeIdle)
+        let early = rows.filter { $0.resetAt != nil && $0.used < 100 }.count
+        return HStack(spacing: 18) {
+            MetricRow("预计用完 100% · Token", estimate.map { "≈ " + UsageFormatters.tokens($0) } ?? "等待额度变化")
+                .help(estimate.map { "预计满额 \($0.formatted()) Token，按各期实际消耗的额度加权。" } ?? "需要观察到额度消耗和对应的本机 Token 增量。")
+            Divider().frame(height: 30)
+            MetricRow("本机累计 · Token", UsageFormatters.tokens(rows.reduce(0) { $0 + $1.tokens }))
+            Divider().frame(height: 30)
+            MetricRow("参与估算 / 总周期", "\(count) / \(rows.count) 期")
+            Divider().frame(height: 30)
+            MetricRow("提前重置", "\(early) 期")
+        }
+        .padding(14).background(DashboardPalette.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func capacity(_ cycle: QuotaCycle) -> String {
+        guard let value = cycle.equivalent(excludingIdle: excludeIdle) else { return "—" }
+        return (cycle.complete && (!excludeIdle || cycle.unmatchedPercent == 0) ? "" : "≈ ") + value.formatted()
+    }
+
+    private func percent(_ used: Double) -> String {
+        (100 - used).formatted(.number.precision(.fractionLength(0...2))) + "%"
+    }
+
+    private func stamp(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+    }
+
+    @ViewBuilder private func status(_ cycle: QuotaCycle) -> some View {
+        if cycle.complete {
+            StatusTip(text: "完整用完", icon: "checkmark.circle.fill", color: DashboardPalette.quotaColor(.green))
+        } else if cycle.used == 100 {
+            Text("已用完").foregroundStyle(DashboardPalette.secondaryInk)
+        } else if cycle.resetAt != nil {
+            StatusTip(text: "提前重置", icon: "arrow.counterclockwise", color: DashboardPalette.quotaColor(.yellow))
+        } else if cycle.resetsAt <= .now {
+            Text("已到期").foregroundStyle(DashboardPalette.secondaryInk)
+        } else {
+            StatusTip(text: "进行中", icon: "clock", color: DashboardPalette.quotaColor(.green))
         }
     }
 }

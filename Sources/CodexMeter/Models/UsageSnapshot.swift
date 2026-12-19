@@ -211,6 +211,17 @@ struct RateTimelineEvent: Sendable, Equatable {
     var tokens: Int = 0
 }
 
+/// A local token delta and/or a quota sample. The same delta can apply to both
+/// windows, but never contributes twice within a window.
+struct QuotaCyclePoint: Equatable, Sendable {
+    let date: Date
+    let minutes: Int
+    let resetsAt: Date
+    let limitID: String?
+    var used: Double?
+    var tokens: Int = 0
+}
+
 struct UsageSnapshot: Sendable, Equatable {
     var allProjects: [ProjectUsage] = []
     var topProjects: [ProjectUsage] = []
@@ -223,6 +234,7 @@ struct UsageSnapshot: Sendable, Equatable {
     var usageComparison: UsageComparison?
     var replySpeedSamples: [ReplySpeedSample] = []
     var rateTimeline: [RateTimelineEvent] = []
+    var quotaCyclePoints: [QuotaCyclePoint] = []
     var today = TokenUsage()
     var lastSevenDays = TokenUsage()
     var thisMonth = TokenUsage()

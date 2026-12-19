@@ -215,6 +215,22 @@ struct LiveQuotaTests {
                            defaults: defaults, effectsEnabled: false, clock: clock, quotaClient: client), defaults, root)
     }
 
+    @MainActor @Test func shortWindowHistoryIsSeparateFromWeeklyVelocityAndAccountScoped() async throws {
+        let data = Data("""
+        {"rate_limit":{"primary_window":{"used_percent":70,"limit_window_seconds":28800,"reset_at":2000003600},
+                       "secondary_window":{"used_percent":22,"limit_window_seconds":604800,"reset_at":2000086400}}}
+        """.utf8)
+        let (store, defaults, root) = try isolatedStore(LocalSource(), transport: Transport(data), clock: { now })
+        await store.refresh(userInitiated: true)
+        let scope = try #require(store.context?.quotaScope)
+        #expect(RateHistory.samples(scope: scope, defaults: defaults).map(\.usedPercent) == [22])
+        #expect(RateHistory.samples(scope: scope, defaults: defaults, minutes: 480).map(\.usedPercent) == [70])
+        #expect(store.cycleSamples().map(\.minutes) == [10_080, 480])
+        try auth(root, account: "synthetic-B")
+        store.synchronizeContext()
+        #expect(store.cycleSamples().isEmpty)
+    }
+
     @MainActor @Test func liveResultSurvivesFailedLocalReadAndDoesNotThrottleRecovery() async throws {
         let reader = LocalSource()
         let transport = Transport(response(percent: 37))

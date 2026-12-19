@@ -48,6 +48,18 @@ struct DashboardLayoutTests {
                                                                model: "gpt-6.1", tokens: $0.tokens) }
             result.rateTimeline = [.init(date: now.addingTimeInterval(-60), usedPercent: 41,
                                          resetsAt: now.addingTimeInterval(259200), limitID: "codex", tokens: 8_140_000)]
+            func point(_ hours: Int, _ reset: Int, _ used: Double, _ tokens: Int, minutes: Int = 10_080) -> QuotaCyclePoint {
+                QuotaCyclePoint(date: now.addingTimeInterval(Double(hours) * 3600), minutes: minutes,
+                                resetsAt: now.addingTimeInterval(Double(reset) * 3600),
+                                limitID: "codex", used: used, tokens: tokens)
+            }
+            result.quotaCyclePoints = [
+                point(-360, -192, 0, 0), point(-208, -192, 100, 128_420_300),
+                point(-192, -24, 0, 0), point(-152, -24, 30, 30_000_000),
+                point(-130, -24, 50, 0), point(-98, -24, 74, 24_000_000),
+                point(-96, 72, 0, 0), point(-1, 72, 41, 48_140_000),
+                point(-5, 3, 0, 0, minutes: 480), point(-1, 3, 54, 6_000_000, minutes: 480)
+            ]
             return result
         }
     }

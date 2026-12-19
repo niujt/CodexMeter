@@ -408,9 +408,25 @@ final class UsageStore {
         return result
     }
 
+    func cycleSamples() -> [QuotaCyclePoint] {
+        guard let scope = context?.quotaScope else { return [] }
+        return [10_080, 480, 300].flatMap { minutes in
+            RateHistory.samples(scope: scope, defaults: defaults, minutes: minutes).compactMap { sample -> QuotaCyclePoint? in
+                guard sample.date >= scope.since else { return nil }
+                return QuotaCyclePoint(date: sample.date, minutes: minutes, resetsAt: sample.resetsAt,
+                                       limitID: "codex", used: sample.usedPercent)
+            }
+        }
+    }
+
     private func recordQuota(scope: QuotaScope?, at now: Date) {
         guard let scope else { return }
         QuotaRateCache.save(snapshot, scope: scope, defaults: defaults, now: now)
+        if let live = pendingQuota {
+            for case let rate? in [live.primary, live.secondary] where [300, 480].contains(rate.windowMinutes) {
+                RateHistory.append(rate, sampledAt: live.sampledAt, scope: scope, defaults: defaults, now: now)
+            }
+        }
         guard let rate = snapshot.sevenDayRate else { return }
         if !snapshot.mainRateIsCached, let sampledAt = snapshot.mainRateSampledAt {
             RateHistory.append(rate, sampledAt: sampledAt, scope: scope, defaults: defaults, now: now)

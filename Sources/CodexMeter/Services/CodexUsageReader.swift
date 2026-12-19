@@ -4,7 +4,7 @@ import CryptoKit
 
 actor CodexUsageReader {
     private static let cacheVersion = 6
-    private static let parserVersion = 3
+    private static let parserVersion = 4
     private static let maximumRecordBytes = 16 * 1024 * 1024
     private struct FileFingerprint: Equatable, Codable {
         let path: String
@@ -512,6 +512,7 @@ actor CodexUsageReader {
 
             if let date = contribution.nextChange { recordFutureChange(at: date) }
             for (cycle, tokens) in contribution.cycleTokens { cycleTokens[cycle, default: 0] += tokens }
+            snapshot.quotaCyclePoints.append(contentsOf: contribution.cyclePoints)
 
             for sample in contribution.samples {
                 observeRateEvent(sample.event)
@@ -526,7 +527,7 @@ actor CodexUsageReader {
                         latestSparkRateTimestamp = sample.event.timestamp
                     }
                 } else {
-                    let key = QuotaCycleKey(limitID: sample.event.rateLimitID, resetsAt: window.resetsAt)
+                    let key = QuotaCycleKey(sample.event, window)
                     if latestSampleByCycle[key].map({ $0.date < sample.event.timestamp }) ?? true {
                         latestSampleByCycle[key] = RateTimelineEvent(date: sample.event.timestamp,
                             usedPercent: window.usedPercent, resetsAt: window.resetsAt, limitID: sample.event.rateLimitID)
@@ -589,7 +590,7 @@ actor CodexUsageReader {
     }
 
     // Fold event-level detail into one contribution per file. Retain exact hour
-    // records for the UI but only one quota sample per reset and model.
+    // records and quota deltas for history; the menu needs only the latest sample per series.
     private func project(_ summary: SessionSummary, period: ProjectionPeriod, deleted: Bool = false) -> FileContribution {
         var result = FileContribution()
         for (key, bucket) in summary.buckets where key.hour <= period.now {
@@ -618,22 +619,37 @@ actor CodexUsageReader {
         }
         guard !deleted else { return result }
         aggregatedQuotaEntryCount += summary.quotaUsage.count + summary.quotaSamples.count
+        // Include the beginning of a weekly cycle crossing the history boundary.
+        let historyStart = max(period.quotaSince, period.thirtyDaysAgo.addingTimeInterval(-7 * 86_400))
+        var points: [QuotaUsageKey: QuotaCyclePoint] = [:]
         for (key, usage) in summary.quotaUsage where key.date >= period.quotaSince && !isSparkModel(key.model) {
             if key.date > period.now {
                 result.noteFutureChange(at: key.date)
             } else {
-                result.cycleTokens[key.cycle, default: 0] += usage.total
+                if key.cycle.shortMinutes == nil { result.cycleTokens[key.cycle, default: 0] += usage.total }
+                if key.date >= historyStart, usage.total > 0 {
+                    points[key] = key.point(tokens: usage.total)
+                }
             }
         }
         var latest: [QuotaSeriesKey: (order: Int, sample: QuotaSample)] = [:]
         for (order, sample) in summary.quotaSamples.values.enumerated() {
             let event = sample.event
-            guard event.timestamp >= period.quotaSince, let window = event.weeklyWindow else { continue }
+            guard event.timestamp >= period.quotaSince else { continue }
             guard event.timestamp <= period.now else {
                 result.noteFutureChange(at: event.timestamp)
                 continue
             }
-            let cycle = QuotaCycleKey(limitID: event.rateLimitID, resetsAt: window.resetsAt)
+            if event.timestamp >= historyStart, !event.isSkydive, !isSparkModel(sample.model) {
+                for case let rate? in [event.weeklyWindow, event.shortWindow]
+                    where rate.resetsAt > event.timestamp && (0...100).contains(rate.usedPercent) {
+                    let key = QuotaUsageKey(date: event.timestamp, model: sample.model,
+                                            cycle: QuotaCycleKey(event, rate))
+                    points[key, default: key.point()].used = rate.usedPercent
+                }
+            }
+            guard let window = event.weeklyWindow else { continue }
+            let cycle = QuotaCycleKey(event, window)
             let series = QuotaSeriesKey(cycle: cycle, model: sample.model)
             if latest[series].map({ $0.sample.event.timestamp < event.timestamp }) ?? true {
                 latest[series] = (order, sample)
@@ -641,6 +657,14 @@ actor CodexUsageReader {
         }
         // Preserve the source iteration order for equal timestamps, including Spark's last-wins rule.
         result.samples = latest.values.sorted { $0.order < $1.order }.map { $0.sample }
+        result.cyclePoints = points.values.sorted {
+            if $0.date != $1.date { return $0.date < $1.date }
+            if $0.minutes != $1.minutes { return $0.minutes < $1.minutes }
+            if $0.resetsAt != $1.resetsAt { return $0.resetsAt < $1.resetsAt }
+            if $0.limitID != $1.limitID { return ($0.limitID ?? "") < ($1.limitID ?? "") }
+            if $0.tokens != $1.tokens { return $0.tokens < $1.tokens }
+            return ($0.used ?? -1) < ($1.used ?? -1)
+        }
         return result
     }
 
@@ -881,15 +905,25 @@ actor CodexUsageReader {
         if isTokenCount {
             if let event = QuotaEvent(payload: payload, timestamp: date) {
                 let weeklyWindow = event.weeklyWindow
-                if let window = weeklyWindow, !event.isSkydive {
-                    summary.currentQuotaCycles[summary.model] = QuotaCycleKey(limitID: event.rateLimitID, resetsAt: window.resetsAt)
+                // A partial update of one window does not end its sibling.
+                // Never carry either window into another quota bucket.
+                if let weeklyWindow, !event.isSkydive {
+                    summary.currentQuotaCycles[summary.model] = QuotaCycleKey(event, weeklyWindow)
+                } else if summary.currentQuotaCycles[summary.model]?.limitID != event.rateLimitID || event.isSkydive {
+                    summary.currentQuotaCycles[summary.model] = nil
+                }
+                if let short = event.shortWindow, !event.isSkydive {
+                    if summary.currentShortCycles == nil { summary.currentShortCycles = [:] }
+                    summary.currentShortCycles?[summary.model] = QuotaCycleKey(event, short)
+                } else if summary.currentShortCycles?[summary.model]?.limitID != event.rateLimitID || event.isSkydive {
+                    summary.currentShortCycles?[summary.model] = nil
                 }
                 let preferred = isCanonicalQuota(event.rateLimitID)
                 if preferred { summary.hasCanonicalQuota = true }
                 if !event.isSkydive, shouldReplaceRateEvent(current: summary.preferredRateEvent.map { ($0, isCanonicalQuota($0.rateLimitID)) }, candidate: event, candidateIsPreferred: preferred) {
                     summary.preferredRateEvent = event
                 }
-                if let window = weeklyWindow {
+                if let window = weeklyWindow ?? event.shortWindow {
                     let quotaKey = QuotaSampleKey(model: summary.model, limitID: event.rateLimitID, resetsAt: window.resetsAt, date: date)
                     if summary.quotaSamples[quotaKey].map({ $0.event.timestamp <= date }) ?? true {
                         summary.quotaSamples[quotaKey] = QuotaSample(event: event, model: summary.model)
@@ -909,7 +943,8 @@ actor CodexUsageReader {
             // A lower cumulative total begins a new counter segment (e.g. reset).
             let reset = event.total.total < (previous?.total ?? 0)
             let delta = previous.map { reset ? event.total : event.total - $0 } ?? event.total
-            if let cycle = summary.currentQuotaCycles[summary.model], date < cycle.resetsAt {
+            for case let cycle? in [summary.currentQuotaCycles[summary.model], summary.currentShortCycles?[summary.model]]
+                where date < cycle.resetsAt {
                 let key = QuotaUsageKey(date: date, model: summary.model, cycle: cycle)
                 summary.quotaUsage[key, default: TokenUsage()] = summary.quotaUsage[key, default: TokenUsage()] + delta
             }
@@ -1044,6 +1079,10 @@ private struct QuotaEvent: Codable {
         return nil
     }
 
+    var shortWindow: RateWindow? {
+        [primaryRate, secondaryRate].compactMap { $0 }.first { [300, 480].contains($0.windowMinutes) }
+    }
+
     init?(payload: [String: Any], timestamp: Date) {
         guard let limits = payload["rate_limits"] as? [String: Any] else { return nil }
         primaryRate = RateWindow(json: limits["primary"] as? [String: Any])
@@ -1144,6 +1183,7 @@ private struct FileContribution {
     var daily: [Date: Int] = [:]
     var models: [String: ModelAccumulator] = [:]
     var cycleTokens: [QuotaCycleKey: Int] = [:]
+    var cyclePoints: [QuotaCyclePoint] = []
     var samples: [QuotaSample] = []
     var nextChange: Date?
 
@@ -1262,12 +1302,25 @@ private struct UsageBucket: Codable {
 private struct QuotaCycleKey: Hashable, Codable {
     let limitID: String?
     let resetsAt: Date
+    // Older cache entries contain weekly windows only.
+    var shortMinutes: Int?
+
+    init(_ event: QuotaEvent, _ window: RateWindow) {
+        limitID = event.rateLimitID
+        resetsAt = window.resetsAt
+        shortMinutes = window.windowMinutes == 10_080 ? nil : window.windowMinutes
+    }
 }
 
 private struct QuotaUsageKey: Hashable, Codable {
     let date: Date
     let model: String
     let cycle: QuotaCycleKey
+
+    func point(tokens: Int = 0) -> QuotaCyclePoint {
+        QuotaCyclePoint(date: date, minutes: cycle.shortMinutes ?? 10_080, resetsAt: cycle.resetsAt,
+                        limitID: cycle.limitID, tokens: tokens)
+    }
 }
 
 private struct QuotaSampleKey: Hashable, Codable {
@@ -1303,6 +1356,7 @@ private struct SessionSummary: Codable {
     var buckets: [UsageBucketKey: UsageBucket] = [:]
     var quotaSamples: [QuotaSampleKey: QuotaSample] = [:]
     var currentQuotaCycles: [String: QuotaCycleKey] = [:]
+    var currentShortCycles: [String: QuotaCycleKey]?
     var quotaUsage: [QuotaUsageKey: TokenUsage] = [:]
     var pendingTurn: PendingTurn?
     var pendingReply: PendingReply?
