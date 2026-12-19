@@ -6,7 +6,6 @@ struct APIAccount: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let provider: APIKeychain.Provider
     var name: String
-    var teamID: String?
     let usesOriginalSlot: Bool
 
     var keychain: APIKeychain {
@@ -28,13 +27,12 @@ extension APIKeychain.Provider {
         switch self {
         case .openAI: "OpenAI"
         case .deepSeek: "DeepSeek"
-        case .grok: "Grok"
         }
     }
 }
 
 enum APIAccountError: LocalizedError {
-    case invalidName, duplicateName, duplicateKey, invalidKey, invalidTeam, unavailable, corruptIndex
+    case invalidName, duplicateName, duplicateKey, invalidKey, unavailable, corruptIndex
 
     var errorDescription: String? {
         switch self {
@@ -42,7 +40,6 @@ enum APIAccountError: LocalizedError {
         case .duplicateName: "该服务商已有同名账户，请换一个名称。"
         case .duplicateKey: "该密钥已绑定，请直接查看已绑定的账户。"
         case .invalidKey: "密钥格式无效，请检查服务商并只输入一个密钥。"
-        case .invalidTeam: "请输入 Grok 控制台中的 Team ID（UUID）。"
         case .unavailable: "未能访问本机钥匙串，请解锁后重试。"
         case .corruptIndex: "账户列表暂时无法读取，已保留原始配置。"
         }
@@ -53,7 +50,6 @@ enum APIAccountError: LocalizedError {
 enum APIAccountSession: Sendable {
     case openAI(APIBillingStore)
     case deepSeek(DeepSeekBalanceStore)
-    case grok(GrokBalanceStore)
 
     init(account: APIAccount, credentials: APIAccountCredentials) {
         let slot = account.keychain
@@ -65,7 +61,6 @@ enum APIAccountSession: Sendable {
                 defaultBudget: account.usesOriginalSlot || account.name == "默认账户" ? .standard : nil,
                 readKey: read, writeKey: write))
         case .deepSeek: self = .deepSeek(DeepSeekBalanceStore(readKey: read, writeKey: write))
-        case .grok: self = .grok(GrokBalanceStore(teamID: account.teamID ?? "", readKey: read))
         }
     }
 
@@ -73,7 +68,6 @@ enum APIAccountSession: Sendable {
         switch self {
         case .openAI(let store): ObjectIdentifier(store)
         case .deepSeek(let store): ObjectIdentifier(store)
-        case .grok(let store): ObjectIdentifier(store)
         }
     }
 
@@ -81,7 +75,6 @@ enum APIAccountSession: Sendable {
         switch self {
         case .openAI(let store): store.isRefreshing
         case .deepSeek(let store): store.isRefreshing
-        case .grok(let store): store.isRefreshing
         }
     }
 
@@ -89,7 +82,6 @@ enum APIAccountSession: Sendable {
         switch self {
         case .openAI(let store): await store.refresh(force: force)
         case .deepSeek(let store): await store.refresh(force: force)
-        case .grok(let store): await store.refresh(force: force)
         }
     }
 
@@ -97,7 +89,6 @@ enum APIAccountSession: Sendable {
         switch self {
         case .openAI(let store): store.invalidate()
         case .deepSeek(let store): store.invalidate()
-        case .grok(let store): store.invalidate()
         }
     }
 }
@@ -110,6 +101,27 @@ final class APIAccountStore {
         var accounts: [APIAccount] = []
         // Keep activation order independent of the stable Dashboard display order.
         var recent: [UUID] = []
+
+        init() {}
+
+        // Ignore retired accounts without reading or removing their Keychain items.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            var entries = try container.nestedUnkeyedContainer(forKey: .accounts)
+            var retired = Set<UUID>()
+            while !entries.isAtEnd {
+                let entry = try entries.superDecoder()
+                let fields = try entry.container(keyedBy: AccountKey.self)
+                if try fields.decode(String.self, forKey: .provider) == "grok" {
+                    retired.insert(try fields.decode(UUID.self, forKey: .id))
+                } else {
+                    accounts.append(try APIAccount(from: entry))
+                }
+            }
+            recent = try container.decode([UUID].self, forKey: .recent).filter { !retired.contains($0) }
+        }
+
+        private enum AccountKey: CodingKey { case provider, id }
     }
 
     private let defaults: UserDefaults
@@ -149,8 +161,7 @@ final class APIAccountStore {
             guard let data = value as? Data,
                   let saved = try? JSONDecoder().decode(Index.self, from: data),
                   Set(saved.accounts.map(\.id)).count == saved.accounts.count,
-                  Set(saved.accounts.filter(\.usesOriginalSlot).map(\.provider)).count == saved.accounts.filter(\.usesOriginalSlot).count,
-                  saved.accounts.allSatisfy({ $0.provider != .grok || (!$0.usesOriginalSlot && UUID(uuidString: $0.teamID ?? "") != nil) }) else {
+                  Set(saved.accounts.filter(\.usesOriginalSlot).map(\.provider)).count == saved.accounts.filter(\.usesOriginalSlot).count else {
                 loadError = .corruptIndex
                 return
             }
@@ -163,7 +174,7 @@ final class APIAccountStore {
             do {
                 guard try credentials.read(APIKeychain(provider: provider)) != nil else { continue }
                 loaded.accounts.append(APIAccount(id: UUID(), provider: provider, name: "默认账户",
-                                                   teamID: nil, usesOriginalSlot: true))
+                                                   usesOriginalSlot: true))
                 migrated = true
             } catch { failed = true }
         }
@@ -188,7 +199,7 @@ final class APIAccountStore {
     }
 
     @discardableResult
-    func bind(provider: APIKeychain.Provider, name: String, teamID: String = "", text: String,
+    func bind(provider: APIKeychain.Provider, name: String, text: String,
               replacing id: UUID? = nil) throws -> APIAccount {
         prepare()
         if let loadError { throw loadError }
@@ -201,20 +212,18 @@ final class APIAccountStore {
         guard (1...24).contains(label.count), !label.contains(key),
               !label.contains("sk-"), !label.contains("xai-"),
               label.rangeOfCharacter(from: .controlCharacters) == nil else { throw APIAccountError.invalidName }
-        let team = UUID(uuidString: teamID.trimmingCharacters(in: .whitespacesAndNewlines))?.uuidString.lowercased()
-        if provider == .grok && team == nil { throw APIAccountError.invalidTeam }
         for existing in accounts where existing.id != id {
             if existing.provider == provider && existing.name.localizedCaseInsensitiveCompare(label) == .orderedSame {
                 throw APIAccountError.duplicateName
             }
             let stored: String?
             do { stored = try credentials.read(existing.keychain) } catch { throw APIAccountError.unavailable }
-            if stored == key && (existing.provider != provider || provider != .grok || existing.teamID == team) {
+            if stored == key {
                 throw APIAccountError.duplicateKey
             }
         }
         let account = APIAccount(id: id ?? UUID(), provider: provider, name: label,
-                                 teamID: provider == .grok ? team : nil, usesOriginalSlot: old?.usesOriginalSlot ?? false)
+                                 usesOriginalSlot: old?.usesOriginalSlot ?? false)
         do { try credentials.write(account.keychain, key) } catch { throw APIAccountError.unavailable }
         sessions[account.id]?.invalidate()
         sessions[account.id] = makeSession(account, credentials)

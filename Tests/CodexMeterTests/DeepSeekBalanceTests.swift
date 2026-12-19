@@ -222,7 +222,7 @@ struct DeepSeekBalanceTests {
             try await render(view, size: .init(width: 520, height: 440), dark: dark,
                              to: root.appendingPathComponent("settings-\(dark ? "dark" : "light").png"))
         }
-        let settings = try syntheticAPISettings(.grok)
+        let settings = try syntheticAPISettings(.openAI)
             .frame(width: 520, height: 440)
             .background(DashboardPalette.canvas)
             .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.ink)

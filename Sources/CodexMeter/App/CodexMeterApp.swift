@@ -515,11 +515,19 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSPopove
         guard statusItem.button != nil else { return }
         let now = Date.now
         let rate = snapshot.sevenDayRate
-        let sample = QuotaSampleState(percent: rate?.usedPercent, sampledAt: snapshot.mainRateSampledAt,
+        let sample: QuotaSampleState
+        if let store, store.usesGrok {
+            sample = store.grokSample(at: now)
+        } else {
+            sample = QuotaSampleState(percent: rate?.usedPercent, sampledAt: snapshot.mainRateSampledAt,
                                       resetsAt: rate?.resetsAt, now: now)
+        }
         quotaSample = sample
         updateStatusItem()
-        if let deadline = snapshot.quotaDisplayDeadlines.filter({ $0 > now }).min() {
+        let deadlines = store?.usesGrok == true
+            ? QuotaSampleState.deadlines(sampledAt: sample.sampledAt, resetsAt: sample.resetsAt, now: now)
+            : snapshot.quotaDisplayDeadlines
+        if let deadline = deadlines.filter({ $0 > now }).min() {
             quotaExpiryTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .seconds(max(0.025, deadline.timeIntervalSinceNow))) }
                 catch { return }
@@ -539,7 +547,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSPopove
             "\(quotaSample.isStale ? "上次剩余" : "剩余") \($0)%"
         } ?? "等待有效额度采样"
         let attentionDescription = count > 0 ? " · \(count) 个权限请求需要关注" : ""
-        let description = "Codex Health · " + quotaDescription + attentionDescription + "\n" + quotaSample.description
+        let description = (store?.usesGrok == true ? "Grok Build · " : "Codex Health · ") + quotaDescription + attentionDescription + "\n" + quotaSample.description
         statusRenderer.apply(display, description: description, to: button)
     }
 

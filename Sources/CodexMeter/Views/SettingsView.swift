@@ -178,6 +178,9 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
             Form {
+                Section {
+                    LabeledContent("额度来源") { QuotaSourcePicker(store: store) }
+                }
                 Section("本地数据") {
                     LabeledContent("Codex 数据目录") {
                         Text(store.selectedCodexPath.isEmpty ? "尚未授权" : store.selectedCodexPath)

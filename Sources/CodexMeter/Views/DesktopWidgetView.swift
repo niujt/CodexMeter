@@ -5,6 +5,24 @@ struct DesktopWidgetView: View {
     let dismiss: () -> Void
 
     var body: some View {
+        if store.usesGrok {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Grok Build").font(.headline)
+                    Spacer()
+                    Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.plain)
+                }
+                GrokBuildView(store: store)
+            }.padding(16).frame(width: 300, height: 320, alignment: .topLeading)
+                .foregroundStyle(DashboardPalette.ink)
+                .tint(DashboardPalette.ink)
+                .modifier(PeripheralGlass(cornerRadius: 20))
+        } else {
+            codexWidget
+        }
+    }
+
+    private var codexWidget: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Label("Codex Health", systemImage: "gauge.with.dots.needle.33percent")

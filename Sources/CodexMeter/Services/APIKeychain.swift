@@ -5,7 +5,6 @@ struct APIKeychain: Sendable {
     enum Provider: String, Codable, CaseIterable, Sendable {
         case openAI = "openai"
         case deepSeek = "deepseek"
-        case grok
     }
 
     let provider: Provider
@@ -20,7 +19,6 @@ struct APIKeychain: Sendable {
         switch provider {
         case .openAI: "com.codexmeter.CodexMeter.openai-billing"
         case .deepSeek: "com.codexmeter.CodexMeter.deepseek-balance"
-        case .grok: "com.codexmeter.CodexMeter.grok"
         }
     }
 
@@ -30,20 +28,12 @@ struct APIKeychain: Sendable {
         switch provider {
         case .openAI: return "organization-admin-key"
         case .deepSeek: return "user-api-key"
-        case .grok: return "grok-api-key"
         }
     }
 
     static func isValid(_ key: String) -> Bool {
         key.hasPrefix("sk-") && key.count >= 16 && key.utf8.allSatisfy {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
-        }
-    }
-
-    static func isValid(_ key: String, provider: Provider) -> Bool {
-        switch provider {
-        case .openAI, .deepSeek: isValid(key)
-        case .grok: key.wholeMatch(of: #/[A-Za-z0-9._~+/-]+=*/#) != nil
         }
     }
 
@@ -60,18 +50,15 @@ struct APIKeychain: Sendable {
             let expected: Provider?
             if name.hasPrefix("OPENAI_") { expected = .openAI }
             else if name.hasPrefix("DEEPSEEK_") { expected = .deepSeek }
-            else if name.hasPrefix("XAI_") || name.hasPrefix("GROK_") { expected = .grok }
+            else if name.hasPrefix("XAI_") || name.hasPrefix("GROK_") { throw APIBillingError.invalidKey }
             else { expected = nil }
             if let expected, expected != provider { throw APIBillingError.invalidKey }
-            // An opaque token can end with base64 padding. An empty, named key assignment is invalid.
-            if expected != nil || name.hasSuffix("_KEY") || name == "TOKEN" || !isValid(input, provider: provider) {
-                key = String(assignment.2)
-            }
+            key = String(assignment.2)
         }
         if key.count >= 2, let first = key.first, first == key.last, first == "\"" || first == "'" {
             key = String(key.dropFirst().dropLast())
         }
-        guard isValid(key, provider: provider) else { throw APIBillingError.invalidKey }
+        guard isValid(key) else { throw APIBillingError.invalidKey }
         return key
     }
 
@@ -89,14 +76,14 @@ struct APIKeychain: Sendable {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw APIBillingError.keychain(status) }
         guard let data = result as? Data, let key = String(data: data, encoding: .utf8),
-              Self.isValid(key, provider: provider) else {
+              Self.isValid(key) else {
             throw APIBillingError.invalidKey
         }
         return key
     }
 
     func save(_ key: String) throws {
-        guard Self.isValid(key, provider: provider) else { throw APIBillingError.invalidKey }
+        guard Self.isValid(key) else { throw APIBillingError.invalidKey }
         let attributes: [String: Any] = [kSecValueData as String: Data(key.utf8),
                                       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)

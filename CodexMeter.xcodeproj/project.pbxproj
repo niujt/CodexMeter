@@ -8,8 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		533324A2CD8653701B98AA39 /* APIAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FFF9198170D83AB388E6BF /* APIAccountStore.swift */; };
-		8A3ADA4CCE9639ABBF0FDE5F /* GrokBalanceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F804EAC9E14046AF7963561 /* GrokBalanceClient.swift */; };
-		CDD23D0637BCDD9D80EDEFA0 /* GrokBalanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8E5B294A88399D644B636D /* GrokBalanceStore.swift */; };
+		8A3ADA4CCE9639ABBF0FDE5F /* GrokBuildQuota.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F804EAC9E14046AF7963561 /* GrokBuildQuota.swift */; };
+		CDD23D0637BCDD9D80EDEFA0 /* GrokBuildView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8E5B294A88399D644B636D /* GrokBuildView.swift */; };
 		24410437142C8D2BE52E3736 /* APIAccountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 272B5C593B9205351DB1235E /* APIAccountsView.swift */; };
 		C43FBE317BDB4806BC114250 /* APISettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5C9E70D84AE42B2B1544580 /* APISettingsView.swift */; };
 		B57C61FBF441480BA288F8F3 /* DeepSeekBalanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DA685B39B34E52A76F6ADE /* DeepSeekBalanceView.swift */; };
@@ -95,8 +95,8 @@
 
 /* Begin PBXFileReference section */
 		49FFF9198170D83AB388E6BF /* APIAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stores/APIAccountStore.swift; sourceTree = "<group>"; };
-		1F804EAC9E14046AF7963561 /* GrokBalanceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/GrokBalanceClient.swift; sourceTree = "<group>"; };
-		AF8E5B294A88399D644B636D /* GrokBalanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stores/GrokBalanceStore.swift; sourceTree = "<group>"; };
+		1F804EAC9E14046AF7963561 /* GrokBuildQuota.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/GrokBuildQuota.swift; sourceTree = "<group>"; };
+		AF8E5B294A88399D644B636D /* GrokBuildView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/GrokBuildView.swift; sourceTree = "<group>"; };
 		272B5C593B9205351DB1235E /* APIAccountsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/APIAccountsView.swift; sourceTree = "<group>"; };
 		B5C9E70D84AE42B2B1544580 /* APISettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/APISettingsView.swift; sourceTree = "<group>"; };
 		28DA685B39B34E52A76F6ADE /* DeepSeekBalanceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/DeepSeekBalanceView.swift; sourceTree = "<group>"; };
@@ -252,8 +252,8 @@
 				0D08383147571548BA77F3B4 /* CodexUsageReader.swift */,
 				C0DECA000000000000000082 /* LiveQuotaClient.swift */,
 				49FFF9198170D83AB388E6BF /* APIAccountStore.swift */,
-				1F804EAC9E14046AF7963561 /* GrokBalanceClient.swift */,
-				AF8E5B294A88399D644B636D /* GrokBalanceStore.swift */,
+				1F804EAC9E14046AF7963561 /* GrokBuildQuota.swift */,
+				AF8E5B294A88399D644B636D /* GrokBuildView.swift */,
 				272B5C593B9205351DB1235E /* APIAccountsView.swift */,
 				B5C9E70D84AE42B2B1544580 /* APISettingsView.swift */,
 				28DA685B39B34E52A76F6ADE /* DeepSeekBalanceView.swift */,
@@ -436,8 +436,8 @@
 				72C8AE23FD2E354DF0747D89 /* CodexUsageReader.swift in Sources */,
 				C0DECA000000000000000081 /* LiveQuotaClient.swift in Sources */,
 				533324A2CD8653701B98AA39 /* APIAccountStore.swift in Sources */,
-				8A3ADA4CCE9639ABBF0FDE5F /* GrokBalanceClient.swift in Sources */,
-				CDD23D0637BCDD9D80EDEFA0 /* GrokBalanceStore.swift in Sources */,
+				8A3ADA4CCE9639ABBF0FDE5F /* GrokBuildQuota.swift in Sources */,
+				CDD23D0637BCDD9D80EDEFA0 /* GrokBuildView.swift in Sources */,
 				24410437142C8D2BE52E3736 /* APIAccountsView.swift in Sources */,
 				C43FBE317BDB4806BC114250 /* APISettingsView.swift in Sources */,
 				B57C61FBF441480BA288F8F3 /* DeepSeekBalanceView.swift in Sources */,

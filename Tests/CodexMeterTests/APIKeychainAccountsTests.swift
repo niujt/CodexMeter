@@ -11,13 +11,13 @@ struct APIKeychainAccountsTests {
         let deepSeek = APIKeychain(provider: .deepSeek)
         #expect(deepSeek.service == "com.codexmeter.CodexMeter.deepseek-balance")
         #expect(deepSeek.account == "user-api-key")
-        #expect(Set(APIKeychain.Provider.allCases.map { APIKeychain(provider: $0).service }).count == 3)
+        #expect(Set(APIKeychain.Provider.allCases.map { APIKeychain(provider: $0).service }).count == 2)
     }
 
     @Test func accountIdentityIsStableAndDistinctAcrossProviders() throws {
         let first = UUID(), second = UUID()
         let providers = APIKeychain.Provider.allCases
-        #expect(Set(providers.map(\.rawValue)) == ["openai", "deepseek", "grok"])
+        #expect(Set(providers.map(\.rawValue)) == ["openai", "deepseek"])
         var names = Set<String>()
         for provider in providers {
             let data = try JSONEncoder().encode(provider)
@@ -46,28 +46,13 @@ struct APIKeychainAccountsTests {
     }
 
     @Test func rejectsMismatchedServiceAssignmentsAndMixedFiles() {
-        for (provider, text) in [(APIKeychain.Provider.grok, "OPENAI_API_KEY=sk-synthetic-first"),
+        for (provider, text) in [(APIKeychain.Provider.deepSeek, "OPENAI_API_KEY=sk-synthetic-first"),
                                  (.deepSeek, "XAI_MANAGEMENT_KEY=sk-synthetic-first"),
                                  (.openAI, "export deepseek_api_key=sk-synthetic-first"),
                                  (.openAI, "sk-synthetic-first\nXAI_MANAGEMENT_KEY=example"),
                                  (.deepSeek, "extra sk-synthetic-first")] {
             #expect(throws: APIBillingError.invalidKey) {
                 try APIKeychain.extract(from: text, provider: provider)
-            }
-        }
-    }
-
-    @Test func grokAcceptsOneOpaqueBearerOrOneAssignment() throws {
-        for value in ["example-token", "test.sample_~+/==", "YWJjZA==", "YWJjZGU="] {
-            #expect(APIKeychain.isValid(value, provider: .grok))
-            for text in [" \(value)\n", "XAI_API_KEY=\"\(value)\"", "export TOKEN='\(value)'", "TOKEN = \(value)"] {
-                #expect(try APIKeychain.extract(from: text, provider: .grok) == value)
-            }
-        }
-        for text in ["", "  ", "XAI_API_KEY=", "VAR=''", "TOKEN=\"unmatched", "a b", "a\nb",
-                     "TOKEN=a OTHER=b", "TOKEN=a\nOTHER=b", "a\r\nX-Header: b", "Bearer value", "=="] {
-            #expect(throws: APIBillingError.invalidKey) {
-                try APIKeychain.extract(from: text, provider: .grok)
             }
         }
     }

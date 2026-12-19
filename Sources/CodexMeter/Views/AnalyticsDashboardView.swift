@@ -24,6 +24,28 @@ struct AnalyticsDashboardView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if store.usesGrok {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack {
+                        DashboardTitle(title: "Grok Build", subtitle: "查看 Cursor 账户的共享额度")
+                        Spacer()
+                        Button("切换到 Codex") { store.selectGrok(false) }
+                    }
+                    DashboardPanel { GrokBuildView(store: store, expanded: true) }
+                }.frame(maxWidth: 600).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.ink)
+                    .progressViewStyle(FlatProgressStyle())
+            } else {
+                codexDashboard
+            }
+        }
+        .background(DashboardPalette.canvas)
+        .preferredColorScheme(appearanceMode.colorScheme)
+        .task { await store.refreshIfNeeded() }
+    }
+
+    private var codexDashboard: some View {
         HStack(alignment: .top, spacing: 0) {
             DashboardSidebar(selection: $selectedSection)
 
@@ -70,6 +92,14 @@ struct AnalyticsDashboardView: View {
             } else {
                 refreshStatusItem
             }
+            ToolbarItem(placement: .navigation) {
+                Menu {
+                    Button("切换到 Grok Build") { store.selectGrok(true) }
+                } label: {
+                    Text("Codex")
+                }
+                .help("切换额度来源")
+            }
             ToolbarItem(placement: .primaryAction) {
                 WeeklyReceiptButton(snapshot: store.snapshot)
             }
@@ -102,7 +132,6 @@ struct AnalyticsDashboardView: View {
                 Button { openSettings() } label: { Label("设置", systemImage: "gearshape") }
             }
         }
-        .task { await store.refreshIfNeeded() }
     }
 
     private var refreshStatusItem: some ToolbarContent {

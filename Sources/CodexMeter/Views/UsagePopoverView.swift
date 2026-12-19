@@ -24,7 +24,18 @@ struct UsagePopoverView: View {
 
     private var content: some View {
         Group {
-            if compact {
+            if store.usesGrok {
+                VStack(alignment: .leading, spacing: 14) {
+                    QuotaSourcePicker(store: store)
+                    GrokBuildView(store: store)
+                    Divider()
+                    HStack {
+                        Button("打开仪表盘") { openDashboard() }
+                        Spacer()
+                        Button("退出") { NSApplication.shared.terminate(nil) }
+                    }
+                }.padding(16).frame(width: 320)
+            } else if compact {
                 HealthMenuPopover(store: store, permissionStore: permissionStore, isVisible: isVisible, accounts: menuAccounts)
             } else {
                 detailedContent
@@ -248,7 +259,12 @@ private struct HealthMenuPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 4) {
-                brand
+                Menu {
+                    Button("切换到 Grok Build") { store.selectGrok(true) }
+                } label: {
+                    brand
+                }
+                .menuStyle(.borderlessButton).fixedSize().help("切换额度来源")
                 Spacer()
                 controlButtons
             }

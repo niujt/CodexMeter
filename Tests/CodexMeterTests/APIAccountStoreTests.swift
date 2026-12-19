@@ -40,9 +40,6 @@ struct APIAccountStoreTests {
                 case .deepSeek:
                     return .deepSeek(DeepSeekBalanceStore(client: DeepSeekBalanceClient(transport: Self.respond),
                                                          readKey: read, writeKey: write))
-                case .grok:
-                    return .grok(GrokBalanceStore(teamID: account.teamID ?? "",
-                                                  client: GrokBalanceClient(transport: Self.respond), readKey: read))
                 }
             }
         }
@@ -58,8 +55,6 @@ struct APIAccountStoreTests {
                 body = #"{"threshold_amount":5000,"interval":"month","currency":"USD","enforcement":{"status":"enforcing"}}"#
             case "/user/balance":
                 body = #"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"75","granted_balance":"5","topped_up_balance":"70"}]}"#
-            case let path? where path.hasSuffix("/prepaid/balance"):
-                body = #"{"total":{"val":"-2500"}}"#
             default: throw URLError(.badURL)
             }
             return (Data(body.utf8), 200)
@@ -99,24 +94,41 @@ struct APIAccountStoreTests {
         #expect(fixture.keys["user-api-key"] == original["user-api-key"])
     }
 
-    @Test func threeProvidersKeepIndependentRecencyWhileDashboardOrderAndRefreshStayStable() async throws {
+    @Test func retiredProviderDoesNotBlockExistingAccounts() throws {
+        let fixture = try Fixture()
+        let id = UUID(), retired = UUID()
+        let data = """
+        {"accounts":[{"provider":"grok","id":"\(retired)","name":"Old","usesOriginalSlot":false},
+        {"provider":"deepseek","id":"\(id)","name":"Active","usesOriginalSlot":false}],
+        "recent":["\(retired)","\(id)"]}
+        """
+        fixture.defaults.set(Data(data.utf8), forKey: APIAccountStore.indexKey)
+        let store = fixture.store()
+        store.prepare()
+        #expect(store.loadError == nil)
+        #expect(store.menuAccounts.map(\.id) == [id])
+        #expect(store.sessions[retired] == nil)
+        #expect(fixture.writes == 0)
+    }
+
+    @Test func providersKeepIndependentRecencyWhileDashboardOrderAndRefreshStayStable() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
         var first: [APIAccount] = [], second: [APIAccount] = []
         for provider in APIKeychain.Provider.allCases {
-            first.append(try store.bind(provider: provider, name: "A", teamID: UUID().uuidString,
+            first.append(try store.bind(provider: provider, name: "A",
                                         text: "sk-synthetic-\(provider.rawValue)-first"))
-            second.append(try store.bind(provider: provider, name: "B", teamID: UUID().uuidString,
+            second.append(try store.bind(provider: provider, name: "B",
                                          text: "sk-synthetic-\(provider.rawValue)-second"))
         }
         let stable = store.accounts
-        #expect(stable.count == 6)
-        #expect(store.sessions.count == 6)
+        #expect(stable.count == 4)
+        #expect(store.sessions.count == 4)
         #expect(store.menuAccounts == second)
         store.activate(first[0].id)
-        #expect(store.menuAccounts == [first[0], second[1], second[2]])
-        store.activate(first[2].id)
-        let selected = [first[0], second[1], first[2]]
+        #expect(store.menuAccounts == [first[0], second[1]])
+        store.activate(first[1].id)
+        let selected = [first[0], first[1]]
         #expect(store.menuAccounts == selected)
         #expect(store.accounts == stable)
 
@@ -134,7 +146,6 @@ struct APIAccountStoreTests {
             switch session {
             case .openAI(let billing): #expect((billing.snapshot != nil) == expected)
             case .deepSeek(let deepSeek): #expect((deepSeek.snapshot?.balances.first?.total == 75) == expected)
-            case .grok(let grok): #expect((grok.snapshot?.balanceUSD == 25) == expected)
             }
             // Batch refresh visits every card without an explicit activation.
             await session.refresh(force: true)
@@ -150,39 +161,35 @@ struct APIAccountStoreTests {
         let a = try store.bind(provider: .deepSeek, name: "A", text: "sk-synthetic-first")
         let b = try store.bind(provider: .deepSeek, name: "B", text: "sk-synthetic-second")
         let c = try store.bind(provider: .deepSeek, name: "C", text: "sk-synthetic-third")
-        let grok = try store.bind(provider: .grok, name: "A", teamID: UUID().uuidString, text: "synthetic-bearer")
+        let admin = try store.bind(provider: .openAI, name: "A", text: "sk-synthetic-bearer")
         store.activate(b.id)
         store.activate(a.id)
         try store.unbind(a.id)
         #expect(store.sessions[a.id] == nil)
-        #expect(store.menuAccounts == [b, grok])
+        #expect(store.menuAccounts == [admin, b])
         let restarted = fixture.store()
         restarted.prepare()
-        #expect(restarted.menuAccounts == [b, grok])
+        #expect(restarted.menuAccounts == [admin, b])
         try restarted.unbind(b.id)
-        #expect(restarted.menuAccounts == [c, grok])
+        #expect(restarted.menuAccounts == [admin, c])
         try restarted.unbind(c.id)
-        #expect(restarted.menuAccounts == [grok])
+        #expect(restarted.menuAccounts == [admin])
     }
 
     @Test func duplicateOrInvalidInputNeverMutatesCredentialsOrSettings() throws {
         let fixture = try Fixture()
         let store = fixture.store()
-        let team = UUID().uuidString
-        let key = "synthetic-bearer"
-        let original = try store.bind(provider: .grok, name: "Team", teamID: team, text: key)
+        let key = "sk-synthetic-bearer"
+        let original = try store.bind(provider: .deepSeek, name: "Team", text: key)
         let index = fixture.defaults.data(forKey: APIAccountStore.indexKey)
         #expect(throws: APIAccountError.duplicateName) {
-            try store.bind(provider: .grok, name: " team ", teamID: team, text: "other-bearer")
+            try store.bind(provider: .deepSeek, name: " team ", text: "sk-synthetic-other")
         }
         #expect(throws: APIAccountError.duplicateKey) {
-            try store.bind(provider: .grok, name: "Other", teamID: team.lowercased(), text: key)
-        }
-        #expect(throws: APIAccountError.invalidTeam) {
-            try store.bind(provider: .grok, name: "Other", teamID: "missing", text: key)
+            try store.bind(provider: .deepSeek, name: "Other", text: key)
         }
         #expect(throws: APIAccountError.invalidName) {
-            try store.bind(provider: .grok, name: key, teamID: team, text: key)
+            try store.bind(provider: .deepSeek, name: key, text: key)
         }
         #expect(throws: APIAccountError.invalidKey) {
             try store.bind(provider: .openAI, name: "Other", text: "invalid")
@@ -197,10 +204,8 @@ struct APIAccountStoreTests {
         let store = fixture.store()
         let key = "sk-synthetic-bound-admin"
         let account = try store.bind(provider: .openAI, name: "First", text: key)
-        for provider in [APIKeychain.Provider.deepSeek, .grok] {
-            #expect(throws: APIAccountError.duplicateKey) {
-                try store.bind(provider: provider, name: "First", teamID: UUID().uuidString, text: key)
-            }
+        #expect(throws: APIAccountError.duplicateKey) {
+            try store.bind(provider: .deepSeek, name: "First", text: key)
         }
         #expect(store.accounts == [account])
         #expect(fixture.writes == 1)
@@ -231,8 +236,8 @@ struct APIAccountStoreTests {
 
     @Test func corruptIndexesAreNotOverwrittenByMigrationOrBinding() throws {
         struct Index: Encodable { let accounts: [APIAccount]; let recent: [UUID] = [] }
-        let a = APIAccount(id: UUID(), provider: .openAI, name: "A", teamID: nil, usesOriginalSlot: true)
-        let b = APIAccount(id: UUID(), provider: .openAI, name: "B", teamID: nil, usesOriginalSlot: true)
+        let a = APIAccount(id: UUID(), provider: .openAI, name: "A", usesOriginalSlot: true)
+        let b = APIAccount(id: UUID(), provider: .openAI, name: "B", usesOriginalSlot: true)
         let invalid: [Any] = ["wrong type", Data("{".utf8),
                               try JSONEncoder().encode(Index(accounts: [a, a])),
                               try JSONEncoder().encode(Index(accounts: [a, b]))]

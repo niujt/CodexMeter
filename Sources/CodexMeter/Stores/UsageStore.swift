@@ -50,6 +50,77 @@ extension CodexUsageReader: LocalUsageReading {}
 @Observable
 final class UsageStore {
     static let shared = UsageStore()
+    private static let grokKey = "codexMeter.quota.grokBuild"
+    private(set) var usesGrok: Bool
+    private(set) var grokLoading = false
+    private(set) var grokMessage: String?
+    private var grokQuota: GrokBuildQuota?
+    private var grokAttempt: Date?
+    private var grokRequest = UUID()
+    @ObservationIgnored private let grokClient = GrokBuildClient()
+    @ObservationIgnored var grokLoader: (() async throws -> GrokBuildQuota)?
+
+    func selectGrok(_ enabled: Bool) {
+        guard usesGrok != enabled else { return }
+        usesGrok = enabled
+        defaults.set(enabled, forKey: Self.grokKey)
+        resetGrok()
+        if enabled { quotaTask?.cancel() }
+        if effectsEnabled { Task { await refresh(userInitiated: true) } }
+    }
+
+    private func resetGrok() {
+        grokRequest = UUID()
+        grokClient.finish(.failure(CancellationError()))
+        grokQuota = nil
+        grokAttempt = nil
+        grokMessage = nil
+        grokLoading = false
+        publishSource()
+    }
+
+    func syncGrokLogin() {
+        guard usesGrok else { return }
+        resetGrok()
+        Task { await refresh(userInitiated: true) }
+    }
+
+    private func publishSource() {
+        guard effectsEnabled else { return }
+        publishWidget()
+        NotificationCenter.default.post(name: .codexHealthUsageDidRefresh, object: self)
+    }
+
+    func grokSample(at now: Date) -> QuotaSampleState {
+        QuotaSampleState(percent: grokQuota?.used, sampledAt: grokQuota?.checked, resetsAt: grokQuota?.reset, now: now)
+    }
+
+    private func refreshGrok(force: Bool) async {
+        guard !grokLoading, effectsEnabled || grokLoader != nil else { return }
+        if !force, let attempt = grokAttempt, clock().timeIntervalSince(attempt) < 60 { return }
+        grokLoading = true
+        grokAttempt = clock()
+        let request = grokRequest
+        do {
+            let result: GrokBuildQuota
+            if let grokLoader { result = try await grokLoader() }
+            else { result = try await grokClient.load() }
+            guard request == grokRequest else { return }
+            grokQuota = result
+            grokMessage = nil
+        } catch {
+            guard request == grokRequest else { return }
+            grokQuota = nil
+            switch error {
+            case GrokBuildClient.Failure.signIn: grokMessage = "请登录 Cursor 网页后同步额度。"
+            case is DecodingError, URLError.cannotParseResponse: grokMessage = "没有可用的 Cursor Models 账期数据。"
+            default: grokMessage = "用量查询失败，请稍后刷新。"
+            }
+        }
+        grokLoading = false
+        publishSource()
+    }
+
     let resetHistory: ResetHistoryStore
     private(set) var snapshot = UsageSnapshot.empty
     private(set) var context: CodexDataContext?
@@ -83,6 +154,7 @@ final class UsageStore {
     init(reader: any LocalUsageReading = CodexUsageReader(cacheDirectory: CodexUsageReader.defaultCacheDirectory()),
          folderAccess: CodexFolderAccess = CodexFolderAccess(), defaults: UserDefaults = .standard,
          effectsEnabled: Bool = true, clock: @escaping () -> Date = { .now }, quotaClient: LiveQuotaClient? = nil) {
+        usesGrok = defaults.bool(forKey: Self.grokKey)
         self.reader = reader
         self.quotaClient = quotaClient ?? (effectsEnabled ? LiveQuotaClient() : nil)
         self.folderAccess = folderAccess
@@ -183,6 +255,7 @@ final class UsageStore {
     }
 
     func refreshIfNeeded() async {
+        if usesGrok { await refreshGrok(force: false); return }
         synchronizeContext()
         let now = clock()
         if !lastReadFailed, let lastSuccessfulTokenDay, let lastSuccessfulRefresh,
@@ -193,6 +266,7 @@ final class UsageStore {
     }
 
     func refresh(force: Bool = false, userInitiated: Bool = false) async {
+        if usesGrok { await refreshGrok(force: force || userInitiated); return }
         synchronizeContext()
         await refreshCurrentContext(force: force, userInitiated: userInitiated)
     }
@@ -347,7 +421,13 @@ final class UsageStore {
     }
 
     var widgetUsage: WidgetUsageData {
-        WidgetUsageData(todayTokens: snapshot.today.total, weekTokens: snapshot.lastSevenDays.total,
+        if usesGrok {
+            return WidgetUsageData(todayTokens: 0, weekTokens: 0, monthTokens: 0, contextTokens: 0,
+                contextLimit: 0, ratePercent: grokQuota?.used, rateWindowMinutes: nil,
+                updatedAt: grokQuota?.checked ?? clock(), sampledAt: grokQuota?.checked,
+                rateResetsAt: grokQuota?.reset, isGrokBuild: true)
+        }
+        return WidgetUsageData(todayTokens: snapshot.today.total, weekTokens: snapshot.lastSevenDays.total,
             monthTokens: snapshot.thisMonth.total, contextTokens: snapshot.currentContextUsed,
             contextLimit: snapshot.contextWindow, ratePercent: snapshot.sevenDayRate?.usedPercent,
             rateWindowMinutes: snapshot.sevenDayRate?.windowMinutes, updatedAt: clock(),

@@ -21,17 +21,17 @@ struct APIAccountPresentationTests {
         let accounts = fixture.store()
         for provider in APIKeychain.Provider.allCases {
             for label in ["个人", "开发团队"] {
-                try accounts.bind(provider: provider, name: label, teamID: UUID().uuidString,
+                try accounts.bind(provider: provider, name: label,
                                   text: "sk-synthetic-" + UUID().uuidString)
             }
         }
         let initial = accounts.menuAccounts
         for session in accounts.sessions.values { await session.refresh(force: false) }
-        #expect(accounts.accounts.count == 6)
-        #expect(initial.map(\.name) == ["开发团队", "开发团队", "开发团队"])
-        let grok = try #require(accounts.accounts.first { $0.provider == .grok })
-        let active = try #require(accounts.sessions[grok.id])
-        #expect(APIAccountSummary(session: active).value?.contains("25") == true)
+        #expect(accounts.accounts.count == 4)
+        #expect(initial.map(\.name) == ["开发团队", "开发团队"])
+        let deepSeek = try #require(accounts.accounts.first { $0.provider == .deepSeek })
+        let active = try #require(accounts.sessions[deepSeek.id])
+        #expect(APIAccountSummary(session: active).value?.contains("75") == true)
         let root = TestFixtureDirectory.root.appendingPathComponent("api-multiple-previews")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         fixture.defaults.set("grok", forKey: APISettingsView.providerKey)
@@ -42,7 +42,7 @@ struct APIAccountPresentationTests {
             try await render(APIOverview(accounts: accounts, showDetails: { _ in }).padding(20),
                              size: NSSize(width: 820, height: 530), dark: dark,
                              url: root.appendingPathComponent("overview-\(suffix).png"))
-            try await render(ScrollView { APIAccountsView(accounts: accounts, focusedAccount: grok.id) },
+            try await render(ScrollView { APIAccountsView(accounts: accounts, focusedAccount: deepSeek.id) },
                              size: NSSize(width: 860, height: 630), dark: dark,
                              url: root.appendingPathComponent("details-\(suffix).png"))
             try await render(APISettingsView(accounts: accounts).defaultAppStorage(fixture.defaults),

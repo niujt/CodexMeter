@@ -18,7 +18,7 @@ struct CodexMeterWidget: Widget {
             CodexMeterWidgetView(entry: entry)
         }
         .configurationDisplayName("Codex Health")
-        .description("查看 Codex Token 用量和额度。")
+        .description("跟随主应用显示 Codex 或 Grok Build 额度。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -75,7 +75,9 @@ struct CodexMeterWidgetView: View {
         Group {
             if let usage = entry.usage {
                 let quota = WidgetQuotaPresentation(usage: usage, at: entry.date)
-                if family == .systemSmall {
+                if usage.isGrokBuild == true {
+                    smallContent(quota, incomplete: false).frame(maxWidth: .infinity)
+                } else if family == .systemSmall {
                     smallContent(quota, incomplete: usage.sourceIncomplete == true)
                 } else {
                     mediumContent(usage, quota: quota)
@@ -356,12 +358,13 @@ private struct WidgetQuotaPresentation {
         case 300: "5 小时"
         default: ""
         }
-        title = switch status {
+        let statusTitle = switch status {
         case .recorded, .low: "\(period)剩余额度"
         case .stale: "\(period)上次剩余"
         case .waitingForCycle: "额度待更新"
         case .waitingForSample: "等待额度采样"
         }
+        title = usage.isGrokBuild == true ? "Grok Build · " + statusTitle : statusTitle
         let tint = sample.remainingTint
         color = tint == .unknown ? .secondary : DashboardPalette.quotaColor(tint)
         runway = sourceIsStale ? .waiting : QuotaRunway.evaluate(sample: sample, windowMinutes: usage.rateWindowMinutes,

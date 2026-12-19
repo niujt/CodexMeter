@@ -143,6 +143,7 @@ struct WidgetUsageData: Codable, Sendable, Equatable {
     var quotaVelocity: Double? = nil
     /// The reader's calendar day for the totals; a long scan can finish the next day.
     var tokenDay: DateInterval? = nil
+    var isGrokBuild: Bool? = nil
 
     func resolvedTokenDay(calendar: Calendar = .current) -> DateInterval? {
         tokenDay ?? calendar.dateInterval(of: .day, for: updatedAt)
@@ -221,7 +222,8 @@ enum WidgetUsageCache {
     }
 
     private static func sameDisplayedContent(_ lhs: WidgetUsageData, _ rhs: WidgetUsageData) -> Bool {
-        lhs.todayTokens == rhs.todayTokens
+        lhs.isGrokBuild == rhs.isGrokBuild
+            && lhs.todayTokens == rhs.todayTokens
             && lhs.weekTokens == rhs.weekTokens
             && lhs.monthTokens == rhs.monthTokens
             && lhs.resolvedTokenDay() == rhs.resolvedTokenDay()

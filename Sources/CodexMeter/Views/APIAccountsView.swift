@@ -47,11 +47,6 @@ struct APIAccountSummary {
             }.joined(separator: " / ")
             note = store.errorMessage ?? (store.snapshot?.isAvailable == false ? "余额不足以调用 API" : nil)
             checkedAt = store.snapshot?.checkedAt
-        case .grok(let store):
-            metric = "预付余额"
-            value = store.snapshot?.balanceUSD.formatted(.currency(code: "USD").precision(.fractionLength(2...8)))
-            note = store.errorMessage
-            checkedAt = store.snapshot?.checkedAt
         }
     }
 }
@@ -220,9 +215,6 @@ struct APIAccountsView: View {
                     if rows.contains(where: { $0.provider == .deepSeek }) {
                         Link("DeepSeek 控制台", destination: URL(string: "https://platform.deepseek.com/")!)
                     }
-                    if rows.contains(where: { $0.provider == .grok }) {
-                        Link("xAI 控制台", destination: URL(string: "https://console.x.ai/")!)
-                    }
                 }.font(.callout).underline()
             }
             if rows.contains(where: { $0.provider == .openAI }) {
@@ -247,34 +239,6 @@ struct APIAccountsView: View {
             APIBillingView(billing: store, accountName: account.name, onActivate: activate, isActive: active)
         case .deepSeek(let store):
             DeepSeekBalanceView(balance: store, accountName: account.name, onActivate: activate, isActive: active)
-        case .grok(let store):
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top) {
-                    APIAccountHeading(name: account.name, provider: "Grok · xAI 团队", isActive: active, onActivate: activate)
-                    Button("刷新余额", systemImage: "arrow.clockwise") {
-                        activate()
-                        Task { await store.refresh(force: true) }
-                    }.disabled(store.isRefreshing)
-                }
-                if store.isRefreshing { ProgressView("正在查询团队余额…").controlSize(.small) }
-                if let error = store.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.callout)
-                }
-                if let snapshot = store.snapshot {
-                    DashboardPanel {
-                        HStack {
-                            SummaryMetric(title: "预付余额 · USD", value: APIAccountSummary(session: session).value ?? "—",
-                                          detail: "团队预付额度，不含后付费账单")
-                            Spacer()
-                            Text("上次成功查询 " + snapshot.checkedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                        }
-                    }
-                } else if !store.isRefreshing && store.errorMessage == nil {
-                    Label("请检查 Grok 管理密钥", systemImage: "key")
-                }
-            }
-            .task { await store.refresh() }
         }
     }
 }

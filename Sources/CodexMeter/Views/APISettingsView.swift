@@ -33,7 +33,6 @@ private struct ProviderAccountForm: View {
     @State private var pendingUnbind: APIAccount?
     @State private var viewedID: UUID?
     @State private var name = ""
-    @State private var teamID = ""
     @State private var keyText = ""
     @State private var feedback: String?
     @State private var removalError: String?
@@ -42,7 +41,6 @@ private struct ProviderAccountForm: View {
         switch provider {
         case .openAI: "Admin API Key"
         case .deepSeek: "DeepSeek API Key"
-        case .grok: "Management Key"
         }
     }
 
@@ -136,10 +134,6 @@ private struct ProviderAccountForm: View {
         Section {
             TextField("账户名称", text: $name, prompt: Text("便于区分的名称，最多 24 个字符"))
                 .id("editor")
-            if provider == .grok {
-                TextField("Team ID", text: $teamID, prompt: Text("团队 UUID"))
-                    .autocorrectionDisabled()
-            }
             SecureField(keyTitle, text: $keyText, prompt: Text(editing == nil ? "输入密钥" : "重新输入或导入密钥"))
                 .autocorrectionDisabled()
             HStack {
@@ -150,7 +144,7 @@ private struct ProviderAccountForm: View {
                 }
                 Button(editing == nil ? "添加绑定" : "替换绑定") { save() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(name.isEmpty || keyText.isEmpty || (provider == .grok && teamID.isEmpty))
+                    .disabled(name.isEmpty || keyText.isEmpty)
             }
             if let feedback { Text(feedback).font(.callout) }
         } header: {
@@ -174,9 +168,6 @@ private struct ProviderAccountForm: View {
             case .deepSeek:
                 Text("使用普通 DeepSeek API Key 查询总余额、充值余额和未过期赠金。查询不会调用模型。")
                 Link("管理 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
-            case .grok:
-                Text("在 xAI 控制台复制 Team ID，并使用具备该团队账单读取权限的 Management Key。")
-                Link("打开 xAI 控制台", destination: URL(string: "https://console.x.ai/")!)
             }
         }
         .font(.callout)
@@ -185,14 +176,13 @@ private struct ProviderAccountForm: View {
     private func setEditor(_ account: APIAccount?) {
         editing = account
         name = account?.name ?? ""
-        teamID = account?.teamID ?? ""
         keyText = ""
         feedback = nil
     }
 
     private func save() {
         do {
-            let account = try accounts.bind(provider: provider, name: name, teamID: teamID,
+            let account = try accounts.bind(provider: provider, name: name,
                                             text: keyText, replacing: editing?.id)
             viewedID = nil
             setEditor(nil)
