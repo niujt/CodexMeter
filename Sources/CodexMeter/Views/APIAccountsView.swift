@@ -60,32 +60,63 @@ struct APIAccountRow: View {
     let account: APIAccount
     let session: APIAccountSession
     var compact = false
+    @State private var expanded = false
 
     var body: some View {
         let summary = APIAccountSummary(session: session)
         let title = account.provider.title + " · " + account.name
         let stamp = summary.checkedAt.map { $0.formatted(date: .abbreviated, time: .shortened) }
         let placeholder = session.isRefreshing ? "查询中…" : summary.note == nil ? "暂无数据" : "查询未完成"
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).lineLimit(1).truncationMode(.middle)
-                if !compact {
+        if compact {
+            let value = summary.value ?? placeholder
+            let headline = value.components(separatedBy: "\n").first ?? value
+            Button { expanded.toggle() } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(account.provider.title).fontWeight(.medium)
+                        if account.name != "默认账户" {
+                            Text(account.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        if summary.note != nil {
+                            Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                        }
+                        Text(headline).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                            .foregroundStyle(headline.hasPrefix("超额") ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
+                            .layoutPriority(1)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if expanded {
+                        Text([title, summary.metric, stamp].compactMap { $0 }.joined(separator: " · "))
+                            .foregroundStyle(.secondary)
+                        Text(value).monospacedDigit()
+                        if let note = summary.note { Text(note).foregroundStyle(.secondary).lineLimit(2) }
+                    }
+                }
+                .font(.callout).frame(minHeight: 18).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help([title, summary.metric, value, stamp, summary.note].compactMap { $0 }.joined(separator: "\n"))
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).lineLimit(1).truncationMode(.middle)
                     Text([summary.metric, stamp].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                if summary.note != nil {
+                    Image(systemName: "exclamationmark.circle").accessibilityLabel("数据有提示")
+                }
+                Text(summary.value ?? placeholder)
+                    .monospacedDigit().multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: compact ? 132 : .infinity, alignment: .leading)
-            Spacer(minLength: 0)
-            if summary.note != nil {
-                Image(systemName: "exclamationmark.circle").accessibilityLabel("数据有提示")
-            }
-            Text(summary.value ?? placeholder)
-                .monospacedDigit().multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
+            .font(.callout)
+            .accessibilityElement(children: .combine)
+            .help([title, summary.metric, stamp, summary.note].compactMap { $0 }.joined(separator: "\n"))
         }
-        .font(compact ? .caption : .callout)
-        .accessibilityElement(children: .combine)
-        .help([title, summary.metric, stamp, summary.note].compactMap { $0 }.joined(separator: "\n"))
     }
 }
 

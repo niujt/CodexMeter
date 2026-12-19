@@ -5,6 +5,7 @@ struct UsagePopoverView: View {
     let permissionStore: PermissionStore
     let compact: Bool
     var isVisible = true
+    var menuAccounts = APIAccountStore.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @State private var projectRange = 1
@@ -24,7 +25,7 @@ struct UsagePopoverView: View {
     private var content: some View {
         Group {
             if compact {
-                HealthMenuPopover(store: store, permissionStore: permissionStore, isVisible: isVisible)
+                HealthMenuPopover(store: store, permissionStore: permissionStore, isVisible: isVisible, accounts: menuAccounts)
             } else {
                 detailedContent
             }
@@ -236,7 +237,7 @@ private struct HealthMenuPopover: View {
     let store: UsageStore
     let permissionStore: PermissionStore
     var isVisible = true
-    private let accounts = APIAccountStore.shared
+    let accounts: APIAccountStore
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage("codexMeter.appearance") private var appearance = AppAppearance.system.rawValue
@@ -245,55 +246,36 @@ private struct HealthMenuPopover: View {
 
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Codex Health").font(.callout.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                brand
                 Spacer()
-                controls
+                controlButtons
             }
+
+            MenuQuotaSummary(snapshot: store.snapshot, velocity: store.measuredVelocity?.percentPerHour)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("今日 Token").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                    Text(UsageFormatters.tokens(store.snapshot.today.total))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help("本机今日记录 · 非缓存输入 \(UsageFormatters.tokens(store.snapshot.today.uncachedInput)) · 缓存输入 \(UsageFormatters.tokens(store.snapshot.today.cachedInputPortion)) · 输出 \(UsageFormatters.tokens(store.snapshot.today.output))。缓存已包含在合计中。")
+                Divider().frame(height: 26)
+                ReplySpeedView(samples: store.snapshot.replySpeedSamples, layout: .menu, isVisible: isVisible)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(DashboardPalette.canvas, in: RoundedRectangle(cornerRadius: 11))
 
             TaskMonitorView(store: store, compact: true, isVisible: isVisible) {
                 TaskMonitorNavigation.shared.requested = true
                 openDashboard()
             }
-            FlatDivider()
-
-            QuotaSampleView(
-                title: "7 天剩余额度", window: store.snapshot.sevenDayRate,
-                sampledAt: store.snapshot.mainRateSampledAt, numberSize: 32,
-                secondaryInk: DashboardPalette.popoverSecondaryInk, showsResetTime: true, compactMetadata: true
-            )
-            if let rate = store.snapshot.sevenDayRate, rate.windowMinutes == 10_080 {
-                let now = Date.now
-                let runway = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
-                RunwayLabel(runway: runway, now: now, reset: rate.resetsAt)
-                    .foregroundStyle(DashboardPalette.popoverSecondaryInk)
+            if !accounts.menuAccounts.isEmpty || accounts.loadError != nil {
+                APIMenuSummary(accounts: accounts)
             }
-            if let quota = store.snapshot.skydiveQuota {
-                SkydiveQuotaView(quota: quota, secondaryInk: DashboardPalette.popoverSecondaryInk)
-            }
-            if let spark = store.snapshot.sparkRate {
-                QuotaSampleView(
-                    title: "Spark 剩余额度", window: spark,
-                    sampledAt: store.snapshot.sparkRateSampledAt, numberSize: 16,
-                    secondaryInk: DashboardPalette.popoverSecondaryInk, showsResetTime: true, compactMetadata: true
-                )
-            }
-            FlatDivider()
-            ReplySpeedView(
-                samples: store.snapshot.replySpeedSamples, layout: .row, isVisible: isVisible,
-                secondaryInk: DashboardPalette.popoverSecondaryInk
-            )
-            HStack {
-                Text("今日 Token").foregroundStyle(DashboardPalette.popoverSecondaryInk)
-                Spacer()
-                Text(UsageFormatters.tokens(store.snapshot.today.total)).monospacedDigit()
-            }
-            .font(.callout)
-            .help("本机今日记录 · 非缓存输入 \(UsageFormatters.tokens(store.snapshot.today.uncachedInput)) · 缓存输入 \(UsageFormatters.tokens(store.snapshot.today.cachedInputPortion)) · 输出 \(UsageFormatters.tokens(store.snapshot.today.output))。缓存仍消耗 Token，已包含在输入和合计中。")
-
-            FlatDivider()
-            APIMenuSummary(accounts: accounts)
 
             if let report = store.snapshot.currentUsageComparison(), report.isSpike, let project = report.leadingProject {
                 Button {
@@ -345,7 +327,7 @@ private struct HealthMenuPopover: View {
                 .help("打开用量详情")
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(width: 320, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { permissionsExpanded = permissionStore.newCount > 0 }
@@ -358,16 +340,12 @@ private struct HealthMenuPopover: View {
         }
     }
 
-    @ViewBuilder private var controls: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer {
-                controlButtons.padding(.horizontal, 6).padding(.vertical, 4)
-                    .modifier(PeripheralGlass(interactive: true))
-            }
-        } else {
-            controlButtons.padding(.horizontal, 6).padding(.vertical, 4)
-                .modifier(PeripheralGlass(interactive: true))
+    private var brand: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "waveform.path.ecg").foregroundStyle(DashboardPalette.quotaColor(.green))
+            Text("Codex Health").foregroundStyle(DashboardPalette.ink)
         }
+        .font(.system(size: 13, weight: .semibold))
     }
 
     private var controlButtons: some View {
@@ -462,7 +440,7 @@ private struct UsageRefreshFeedbackView: View {
 }
 
 struct ReplySpeedView: View {
-    enum Layout { case detail, row, metric }
+    enum Layout { case detail, row, metric, menu }
     let samples: [ReplySpeedSample]
     var layout: Layout = .detail
     var isVisible = true
@@ -484,6 +462,17 @@ struct ReplySpeedView: View {
         let speed = RecentReplySpeed.summarize(samples, now: date)
         return Group {
             switch layout {
+            case .menu:
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("回复速度 · 15 分钟").font(.caption).foregroundStyle(secondaryInk)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(speed.map { $0.tokensPerSecond.formatted(.number.precision(.fractionLength(1))) } ?? "—")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                        Text("tokens/s").font(.caption).foregroundStyle(secondaryInk)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .help(speed.map { "\($0.sampleCount) 个有效轮次" } ?? "近 15 分钟暂无有效样本")
             case .metric:
                 VStack(alignment: .leading, spacing: 8) {
                     Text("平均回复速度").font(.caption).foregroundStyle(secondaryInk)
@@ -602,29 +591,103 @@ private struct TokenBreakdownView: View {
     }
 }
 
-struct RunwayLabel: View {
-    let runway: QuotaRunway
-    let now: Date
-    let reset: Date
+private struct MenuQuotaSummary: View {
+    let snapshot: UsageSnapshot
+    let velocity: Double?
+    private let secondary = DashboardPalette.popoverSecondaryInk
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if case let .estimated(hours, _) = runway {
-                let projection = RunwayProjection(hours: hours, now: now, reset: reset)
-                Label("预计可用 \(RunwayProjection.days(hours))（每天 \(RunwayProjection.dailyHours) 小时）", systemImage: "clock")
-                Label {
-                    Text(projection.status(now: now, reset: reset))
-                } icon: {
-                    Image(systemName: projection.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(projection.sufficient ? Color.green : Color.orange)
+        let now = Date.now
+        let rate = snapshot.sevenDayRate
+        let sample = QuotaSampleState(percent: rate?.usedPercent, sampledAt: snapshot.mainRateSampledAt,
+                                      resetsAt: rate?.resetsAt, now: now)
+        let runway = snapshot.quotaRunway(measuredVelocity: velocity, at: now)
+        let color = DashboardPalette.quotaColor(sample.isStale ? .unknown : sample.remainingTint)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle().stroke(DashboardPalette.divider, lineWidth: 6)
+                    if let percent = sample.recordedPercent {
+                        Circle().trim(from: 0, to: (100 - percent) / 100)
+                            .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    VStack(spacing: 0) {
+                        Text(sample.recordedRemaining.map { "\($0)%" } ?? "—")
+                            .font(.system(size: 21, weight: .bold, design: .rounded)).monospacedDigit()
+                        Text("7 天剩余").font(.caption2).foregroundStyle(secondary)
+                    }
                 }
-            } else {
-                Label(runway.summary, systemImage: "clock")
+                .frame(width: 72, height: 72).padding(3)
+                .accessibilityElement(children: .combine)
+                .help(sample.description)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let rate, sample.recordedPercent != nil {
+                        if case let .estimated(hours, _) = runway {
+                            let estimate = RunwayProjection(hours: hours, now: now, reset: rate.resetsAt)
+                            Text("预计可用 \(RunwayProjection.days(hours))")
+                                .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                            HStack(spacing: 4) {
+                                Image(systemName: estimate.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                Text(estimate.difference)
+                            }
+                            .foregroundStyle(DashboardPalette.quotaColor(estimate.sufficient ? .green : .yellow))
+                            .help(estimate.status(now: now, reset: rate.resetsAt) + "，按每天 10 小时估算")
+                        } else {
+                            Text(sample.isStale ? "上次记录" : runway.summary).font(.callout.weight(.semibold))
+                        }
+                        Text("\(resetLabel(rate.resetsAt)) 重置").foregroundStyle(secondary)
+                    } else {
+                        Text("等待额度更新").font(.callout.weight(.semibold))
+                        Text("刷新后查看本周剩余额度").foregroundStyle(secondary)
+                    }
+                }
+                .font(.callout).lineLimit(1).minimumScaleFactor(0.85)
+                .help(sample.description + "。预计天数按每天使用 10 小时计算。")
+            }
+            if let quota = snapshot.skydiveQuota {
+                switch quota.kind {
+                case .shared:
+                    quotaLine("Skydive · 共享", period: "5 小时", window: quota.fiveHour, date: quota.sampledAt)
+                        .help("与 Codex 共享 5 小时和 7 天额度，7 天剩余见上方。")
+                case .independent:
+                    if let window = quota.fiveHour {
+                        quotaLine("Skydive", period: "5 小时", window: window, date: quota.sampledAt)
+                    }
+                    if quota.weekly != nil || quota.fiveHour == nil {
+                        quotaLine("Skydive", period: "7 天", window: quota.weekly, date: quota.sampledAt)
+                    }
+                case .unspecifiedSeat:
+                    Text("Skydive · 仅 Premium 席位共享额度").font(.caption).foregroundStyle(secondary)
+                }
+            }
+            if let spark = snapshot.sparkRate {
+                quotaLine("Spark", period: "7 天", window: spark, date: snapshot.sparkRateSampledAt)
             }
         }
-        .font(.caption.weight(.medium))
-        .fixedSize(horizontal: false, vertical: true)
-        .help(runway.hours.map { "剩余 " + UsageFormatters.duration(hours: $0) + "，按距重置的实际时长折算每天 10 小时的用量。" } ?? runway.summary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func resetLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute().locale(Locale(identifier: "zh_CN")))
+    }
+
+    private func quotaLine(_ name: String, period: String, window: RateWindow?, date: Date?) -> some View {
+        let sample = QuotaSampleState(percent: window?.usedPercent, sampledAt: date, resetsAt: window?.resetsAt, now: .now)
+        return HStack(spacing: 5) {
+            Text(name).fontWeight(.medium)
+            Spacer(minLength: 0)
+            if let remaining = sample.recordedRemaining, let reset = window?.resetsAt {
+                Text("\(period) \(sample.isStale ? "上次" : "")剩余 \(remaining)%").monospacedDigit()
+                Text(reset, format: Calendar.current.isDateInToday(reset) ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute())
+                    .foregroundStyle(secondary)
+                Text("重置").foregroundStyle(secondary)
+            } else {
+                Text(window == nil ? "暂无额度数据" : "待更新").foregroundStyle(secondary)
+            }
+        }
+        .font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+        .help(sample.description)
     }
 }
 

@@ -198,16 +198,31 @@ struct PopoverAppearanceTests {
             + event(-200, ["type": "task_started"])
             + event(-100, ["type": "token_count", "info": ["total_token_usage": [
                 "input_tokens": 60_000, "cached_input_tokens": 30_000, "output_tokens": 840, "total_tokens": 60_840
-            ]], "rate_limits": ["limit_id": "codex", "primary": ["used_percent": 3, "window_minutes": 10_080,
-                "resets_at": now.addingTimeInterval(86_400).timeIntervalSince1970]]])
+            ]], "rate_limits": ["limit_id": "codex", "plan_type": "pro",
+                "primary": ["used_percent": 18, "window_minutes": 300,
+                            "resets_at": now.addingTimeInterval(7_200).timeIntervalSince1970],
+                "secondary": ["used_percent": 41, "window_minutes": 10_080,
+                              "resets_at": now.addingTimeInterval(3 * 86_400).timeIntervalSince1970]]])
             + event(-100, ["type": "task_complete"])
-        try data.write(to: sessions.appendingPathComponent("demo.jsonl"), atomically: true, encoding: .utf8)
+        let metadata = #"{"type":"session_meta","payload":{"cwd":"/demo/CodexMeter","id":"synthetic"}}"#
+        let session = try metadata + "\n" + data + event(-30, ["type": "task_started"])
+        try session.write(to: sessions.appendingPathComponent("rollout-demo.jsonl"), atomically: true, encoding: .utf8)
         let store = UsageStore(reader: CodexUsageReader(),
                               folderAccess: CodexFolderAccess(defaults: defaults, selectedURL: fixture),
                               defaults: defaults, effectsEnabled: false)
         await store.refresh()
         #expect(store.snapshot.today.total == 60_840)
-        #expect(store.snapshot.sevenDayRate?.usedPercent == 3)
+        #expect(store.snapshot.sevenDayRate?.usedPercent == 41)
+        #expect(store.snapshot.skydiveQuota?.fiveHour?.usedPercent == 18)
+        let apiFixture = try APIAccountStoreTests.Fixture()
+        let accounts = apiFixture.store()
+        for provider in [APIKeychain.Provider.openAI, .deepSeek] {
+            try accounts.bind(provider: provider, name: "默认账户", text: "sk-synthetic-" + UUID().uuidString)
+        }
+        for session in accounts.sessions.values {
+            if case .openAI(let billing) = session { billing.setBudget(.standard) }
+            await session.refresh(force: true)
+        }
         #expect(RecentReplySpeed.summarize(store.snapshot.replySpeedSamples)?.sampleCount == 1)
         #expect(RecentReplySpeed.summarize(store.snapshot.replySpeedSamples)?.tokensPerSecond == 8.4)
         let permissions = PermissionStore(persistenceURL: fixture.appendingPathComponent("permissions.json"), defaults: defaults)
@@ -215,14 +230,14 @@ struct PopoverAppearanceTests {
         for dark in [false, true] {
             defaults.set(dark ? "dark" : "light", forKey: AppAppearance.preferenceKey)
             let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-            let view = UsagePopoverView(store: store, permissionStore: permissions, compact: true, isVisible: false)
+            let view = UsagePopoverView(store: store, permissionStore: permissions, compact: true, menuAccounts: accounts)
                 .defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_CN"))
             let host = NSHostingView(rootView: view)
             host.appearance = appearance
             host.setFrameSize(host.fittingSize)
             let size = host.frame.size
             #expect(size.width == 320)
-            #expect(size.height > 250 && size.height < 500)
+            #expect(size.height > 250 && size.height <= 370)
             for bright in [false, true] {
                 let canvas = NSView(frame: .init(x: 0, y: 0, width: size.width + 48, height: size.height + 48))
                 canvas.wantsLayer = true
