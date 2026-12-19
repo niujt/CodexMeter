@@ -57,7 +57,7 @@ struct TaskMonitorView: View {
             guard isVisible, let context = store.context else { return }
             while !Task.isCancelled {
                 do {
-                    let results = try await TaskMonitorReader.shared.read(source: context.source)
+                    let results = try await TaskMonitorReader.shared.read(source: context.source, includeTitles: !compact)
                     try Task.checkCancellation()
                     tasks = results
                     error = false
@@ -101,18 +101,24 @@ struct TaskMonitorView: View {
                     }
                 }
                 LazyVStack(spacing: 0) {
-                    HStack {
-                        Text("项目").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("任务状态").frame(width: 180, alignment: .leading)
+                    HStack(spacing: 16) {
+                        Text("项目").frame(width: 180, alignment: .leading)
+                        Text("对话标题").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("任务状态").frame(width: 160, alignment: .leading)
                         Text("最近活动").frame(width: 115, alignment: .trailing)
                     }
                     .font(.caption.weight(.medium)).foregroundStyle(DashboardPalette.secondaryInk)
                     .padding(.vertical, 13)
                     ForEach(current) { task in
                         FlatDivider()
-                        HStack {
+                        HStack(spacing: 16) {
                             Label(task.project, systemImage: "folder")
-                                .lineLimit(1).truncationMode(.middle).help(task.id)
+                                .lineLimit(1).truncationMode(.middle).help("\(task.project)\n\(task.id)")
+                                .frame(width: 180, alignment: .leading)
+                            Text(task.conversationTitle ?? "暂无标题")
+                                .lineLimit(1).truncationMode(.tail)
+                                .foregroundStyle(task.conversationTitle == nil ? DashboardPalette.secondaryInk : DashboardPalette.ink)
+                                .help(task.conversationTitle ?? task.id)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 6) {
                                 Circle().fill(statusColor(for: task, at: now)).frame(width: 7, height: 7)
@@ -120,7 +126,7 @@ struct TaskMonitorView: View {
                                 if task.repeatedError { Text("重复报错").font(.caption) }
                             }
                             .foregroundStyle(task.priority(at: now) == 0 ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 160, alignment: .leading)
                             Text(task.lastActivity, style: .relative)
                                 .monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
                                 .frame(width: 115, alignment: .trailing)

@@ -66,14 +66,19 @@ struct DashboardLayoutTests {
         let root = TestFixtureDirectory.root.appendingPathComponent("layout-" + UUID().uuidString)
         let sessions = root.appendingPathComponent("sessions")
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
-        for (index, name) in ["Orion", "Northwind", "Atlas"].enumerated() {
+        let titles = """
+        {"id":"chat-0","thread_name":"修复任务列表切换时的滚动位置"}
+        {"id":"chat-1","thread_name":"检查深色模式下的图表配色和长标题在最小窗口宽度下的显示效果"}
+        """
+        try titles.write(to: root.appendingPathComponent("session_index.jsonl"), atomically: true, encoding: .utf8)
+        for (index, name) in ["Orion", "Orion", "Workspace-with-a-long-local-project-name"].enumerated() {
             let date = Date.now.addingTimeInterval(-Double(index * 400 + 30)).ISO8601Format()
             let data = """
-            {"type":"session_meta","payload":{"cwd":"/demo/\(name)","id":"\(name)"}}
+            {"type":"session_meta","payload":{"cwd":"/demo/\(name)","id":"chat-\(index)"}}
             {"type":"event_msg","timestamp":"\(date)","payload":{"type":"task_started"}}
 
             """
-            try data.write(to: sessions.appendingPathComponent("rollout-\(name).jsonl"), atomically: true, encoding: .utf8)
+            try data.write(to: sessions.appendingPathComponent("rollout-\(index).jsonl"), atomically: true, encoding: .utf8)
         }
         let store = UsageStore(reader: PreviewReader(),
                                folderAccess: CodexFolderAccess(defaults: fixture.defaults, selectedURL: root),

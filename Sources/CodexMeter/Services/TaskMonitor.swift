@@ -20,6 +20,7 @@ struct MonitoredTask: Identifiable, Sendable {
     var phase: Phase
     var lastActivity: Date
     var repeatedError = false
+    var conversationTitle: String?
 
     func stalled(at now: Date) -> Bool {
         (phase == .running || phase == .tool) && now.timeIntervalSince(lastActivity) >= 600
@@ -81,6 +82,13 @@ actor TaskMonitorReader {
         let checkpoint: Data
     }
 
+    private struct TitleIndexKey: Equatable {
+        let home: URL
+        let file: FileInfo
+        let ids: Set<String>
+    }
+
+    private var titleCache: (key: TitleIndexKey, titles: [String: String])?
     private var cache: [String: CachedTask] = [:]
     private var root: String?
     private var rootIdentity: FileInfo.Identity?
@@ -89,7 +97,7 @@ actor TaskMonitorReader {
     private var lastReadAt: Date?
     private(set) var lastReadMetrics = ReadMetrics()
 
-    func read(source: CodexDataSource, now: Date = .now) throws -> [MonitoredTask] {
+    func read(source: CodexDataSource, now: Date = .now, includeTitles: Bool = false) async throws -> [MonitoredTask] {
         lastReadMetrics = ReadMetrics()
         let url = source.home?.appendingPathComponent("sessions", isDirectory: true) ?? source.root
         try Task.checkCancellation()
@@ -105,6 +113,7 @@ actor TaskMonitorReader {
         let path = String(cString: resolved)
         if root != path || rootIdentity != directory.identity {
             cache.removeAll()
+            titleCache = nil
             root = path
             rootIdentity = directory.identity
             watcher = SessionChanges(path: path)
@@ -147,13 +156,28 @@ actor TaskMonitorReader {
             lastFullScan = .now
         }
         lastReadAt = now
-        return cache.values.compactMap(\.task).sorted {
+        var tasks = cache.values.compactMap(\.task).sorted {
             let lhs = $0.priority(at: now)
             let rhs = $1.priority(at: now)
             if lhs != rhs { return lhs < rhs }
             if $0.lastActivity != $1.lastActivity { return $0.lastActivity > $1.lastActivity }
             return $0.id < $1.id
         }
+        guard includeTitles, !tasks.isEmpty, let home = source.home,
+              let file = FileInfo(home.appendingPathComponent("session_index.jsonl").path),
+              file.kind == S_IFREG else { return tasks }
+
+        // A conversation can be renamed without touching its rollout.
+        let key = TitleIndexKey(home: home, file: file, ids: Set(tasks.map { $0.id.lowercased() }))
+        if titleCache?.key != key {
+            let titles = await CodexUsageReader.sessionTitles(for: key.ids, codexHome: home)
+            try Task.checkCancellation()
+            titleCache = (key, titles)
+        }
+        for index in tasks.indices {
+            tasks[index].conversationTitle = titleCache?.titles[tasks[index].id.lowercased()]
+        }
+        return tasks
     }
 
     private func scan(_ path: String, now: Date) throws -> Set<String> {

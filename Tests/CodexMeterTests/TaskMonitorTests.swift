@@ -38,6 +38,40 @@ struct TaskMonitorTests {
         return try #require(tasks.first)
     }
 
+    @Test func matchesTitlesBySessionAndRefreshesRenamesWithoutReadingRolloutsAgain() async throws {
+        let root = fixture()
+        defer { TestFixtureDirectory.cleanup(root) }
+        let first = try rollout(in: root)
+        let second = first.deletingLastPathComponent().appendingPathComponent("rollout-other.jsonl")
+        let contents = header + "\n" + record(started)
+        try Data(contents.utf8).write(to: first)
+        try Data(contents.replacingOccurrences(of: #""session""#, with: #""OTHER""#).utf8).write(to: second)
+        let reader = TaskMonitorReader()
+        let source = CodexDataSource(root: root)
+        let index = root.appendingPathComponent("session_index.jsonl")
+        let untitled = try await reader.read(source: source, includeTitles: true)
+        #expect(untitled.count == 2)
+        #expect(untitled.allSatisfy { $0.conversationTitle == nil })
+        let titles = """
+        {"id":"SESSION","thread_name":"检查布局"}
+        {"id":"other","thread_name":"测试搜索"}
+        """
+        try Data(titles.utf8).write(to: index)
+        let tasks = try await reader.read(source: source, includeTitles: true)
+        #expect(tasks.first { $0.id == "session" }?.conversationTitle == "检查布局")
+        #expect(tasks.first { $0.id == "OTHER" }?.conversationTitle == "测试搜索")
+        try append("\n" + #"{"id":"other","thread_name":"更新搜索"}"#, to: index)
+        let renamed = try await reader.read(source: source, includeTitles: true)
+        #expect(renamed.first { $0.id == "OTHER" }?.conversationTitle == "更新搜索")
+        #expect(await reader.lastReadMetrics.logsOpened == 0)
+        let compact = try await reader.read(source: source)
+        #expect(compact.allSatisfy { $0.conversationTitle == nil })
+        let restricted = CodexDataSource(root: root.appendingPathComponent("sessions"))
+        let limited = try await reader.read(source: restricted, includeTitles: true)
+        #expect(limited.count == 2)
+        #expect(limited.allSatisfy { $0.conversationTitle == nil })
+    }
+
     @Test func findsResumedChatInOldFolderWithLargeToolOutput() async throws {
         let root = fixture()
         defer { TestFixtureDirectory.cleanup(root) }
