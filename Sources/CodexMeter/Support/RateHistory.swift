@@ -62,8 +62,8 @@ enum RateHistory {
 struct QuotaCycle: Equatable, Sendable {
     static let windows = [10_080, 480]
 
-    // Local sessions can disagree by a few minutes about one deadline. Always
-    // compare to the first deadline, so repeated shifts cannot accumulate.
+    // A deadline identifies a sample source; a schedule correction alone
+    // is not evidence of a refill.
     private static func sameDeadline(_ lhs: Date, _ rhs: Date) -> Bool {
         abs(lhs.timeIntervalSince(rhs)) < 5 * 60
     }
@@ -78,12 +78,12 @@ struct QuotaCycle: Equatable, Sendable {
     private var baseline = 0
     private var sampledTokens = 0
 
-    private init(first: QuotaCyclePoint, percent: Double) {
+    private init(first: QuotaCyclePoint, percent: Double, boundary: Date? = nil) {
         minutes = first.minutes
         resetsAt = first.resetsAt
-        start = first.date
+        start = boundary ?? first.date
         initialUsed = percent
-        sampledAt = start
+        sampledAt = first.date
         used = percent
         // A first observation partway through a window is a baseline. Its
         // attached token delta may predate that observation.
@@ -123,6 +123,74 @@ struct QuotaCycle: Equatable, Sendable {
         return Int(exactly: (deltas * 100 / span).rounded())
     }
 
+    private struct Periods {
+        var closed: [QuotaCycle] = []
+        var current: QuotaCycle?
+        var boundary: Date?
+        var pendingTokens = 0
+
+        mutating func close(at date: Date) {
+            if var prior = current {
+                if date < prior.resetsAt { prior.resetAt = date }
+                closed.append(prior)
+            }
+            current = nil
+            boundary = date
+            pendingTokens = 0
+        }
+
+        mutating func record(_ point: QuotaCyclePoint) {
+            if let cycle = current, point.date >= cycle.resetsAt {
+                close(at: cycle.resetsAt)
+            }
+
+            // A concurrent session can still report the old balance after
+            // redemption. Its token delta belongs to the new period by time.
+            var percent = point.used
+            if let prior = closed.last, prior.resetAt != nil, point.date < prior.resetsAt,
+               sameDeadline(point.resetsAt, prior.resetsAt) {
+                if let cycle = current {
+                    if !sameDeadline(cycle.resetsAt, prior.resetsAt) { percent = nil }
+                } else if let value = percent, value > 0, value >= prior.used - 2 {
+                    percent = nil
+                }
+            }
+
+            guard let percent else {
+                if current != nil {
+                    var delta = point
+                    delta.used = nil
+                    current?.append(delta)
+                } else if boundary != nil {
+                    pendingTokens += point.tokens
+                }
+                return
+            }
+
+            if let cycle = current {
+                let moved = !sameDeadline(cycle.resetsAt, point.resetsAt)
+                if moved, cycle.used == 0, cycle.initialUsed == 0, cycle.tokens == 0 {
+                    // Idle polls report a sliding window before the first use.
+                    current = nil
+                } else if cycle.used - percent > 2 && (percent == 0 || moved || cycle.used == 100) {
+                    // When no redemption record is available, require an actual
+                    // balance recovery beyond the rounding noise of concurrent sessions.
+                    close(at: point.date)
+                }
+            }
+            if current == nil {
+                var first = point
+                first.tokens += pendingTokens
+                let start = boundary.flatMap { point.date.timeIntervalSince($0) < Double(point.minutes) * 60 ? $0 : nil }
+                current = QuotaCycle(first: first, percent: percent, boundary: start)
+                boundary = nil
+                pendingTokens = 0
+            } else {
+                current?.append(point)
+            }
+        }
+    }
+
     static func history(local: [QuotaCyclePoint], samples: [QuotaCyclePoint], resets: [ResetHistoryEvent],
                         selectedLimit: String?, now: Date) -> [QuotaCycle] {
         let redemptions = Set(resets.filter { $0.kind == "used" || $0.kind == "redeemed" }
@@ -147,7 +215,7 @@ struct QuotaCycle: Equatable, Sendable {
                 return $0.resetsAt < $1.resetsAt
             }
 
-            var current: QuotaCycle?
+            var periods = Periods()
             var resetIndex = 0
             var index = 0
             while index < relevant.count {
@@ -162,49 +230,14 @@ struct QuotaCycle: Equatable, Sendable {
                     index += 1
                 }
                 while resetIndex < redemptions.count, redemptions[resetIndex] <= point.date {
-                    if var previous = current {
-                        if redemptions[resetIndex] < previous.resetsAt { previous.resetAt = redemptions[resetIndex] }
-                        rows.append(previous)
-                        current = nil
-                    }
+                    periods.close(at: redemptions[resetIndex])
                     resetIndex += 1
                 }
-                // A token-only delta may continue an observed window, never reopen one.
-                guard let percent = point.used else {
-                    if let deadline = current?.resetsAt, sameDeadline(deadline, point.resetsAt) {
-                        current?.append(point)
-                    }
-                    continue
-                }
-                if var previous = current {
-                    let sameWindow = sameDeadline(previous.resetsAt, point.resetsAt)
-                    if !sameWindow, point.resetsAt < previous.resetsAt {
-                        // Parallel sessions may keep reporting the previous quota
-                        // just after a reset. Keep the delta, not the stale balance.
-                        point.used = nil
-                        current?.append(point)
-                        continue
-                    }
-                    let expired = point.date >= previous.resetsAt
-                    let refilled = percent == 0 && previous.used > 2
-                    if expired || !sameWindow || refilled || (previous.used == 100 && percent < 100) {
-                        if !expired { previous.resetAt = point.date }
-                        rows.append(previous)
-                        current = nil
-                    }
-                }
-                if current == nil {
-                    current = QuotaCycle(first: point, percent: percent)
-                } else {
-                    current?.append(point)
-                }
+                periods.record(point)
             }
-            if var last = current {
-                if resetIndex < redemptions.count, redemptions[resetIndex] < last.resetsAt {
-                    last.resetAt = redemptions[resetIndex]
-                }
-                rows.append(last)
-            }
+            if resetIndex < redemptions.count { periods.close(at: redemptions[resetIndex]) }
+            rows.append(contentsOf: periods.closed)
+            if let last = periods.current { rows.append(last) }
         }
         // Before first use the service may return "now + window" on every
         // poll. These empty observations are not separate usage cycles.

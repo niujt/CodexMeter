@@ -233,6 +233,70 @@ struct QuotaCycleUsageTests {
         #expect(cycles.map(\.used) == [20, 61])
     }
 
+    @Test func deadlineDriftAndALateOldBalanceAroundRedemptionDoNotCreateFragments() throws {
+        let old = now.addingTimeInterval(4 * 86_400)
+        let new = now.addingTimeInterval(7 * 86_400 - 60)
+        let boundary = now.addingTimeInterval(-120)
+        let reset = ResetHistoryEvent(id: "used", kind: "used", occurredAt: boundary)
+        func sample(_ offset: Double, _ deadline: Date, _ used: Double?, _ tokens: Int) -> QuotaCyclePoint {
+            .init(date: now.addingTimeInterval(offset), minutes: 10_080, resetsAt: deadline,
+                  limitID: "codex", used: used, tokens: tokens)
+        }
+        let points = [
+            sample(-30_000, old, 0, 0),
+            sample(-3_600, old, 92, 900),
+            sample(-1_300, old.addingTimeInterval(390), 92, 10),
+            sample(-900, old, 93, 20),
+            sample(-100, old, nil, 4),
+            sample(-80, old, 93, 6),
+            sample(-75, new, 0, 10),
+            sample(-74, old, 92, 10),
+            sample(-30, new, 5, 20)
+        ]
+        let result = QuotaCycle.history(local: points, samples: [], resets: [reset], selectedLimit: "codex", now: now)
+        #expect(result.count == 2)
+        let prior = try #require(result.last)
+        let current = try #require(result.first)
+        #expect(prior.tokens == 930)
+        #expect(prior.used == 93)
+        #expect(prior.resetAt == boundary)
+        #expect(current.start == boundary)
+        #expect(current.initialUsed == 0)
+        #expect(current.tokens == 50)
+        #expect(current.equivalent() == 1_000)
+        #expect(QuotaCycle.estimate(result) == 1_000)
+    }
+
+    @Test func aMovingDeadlineAloneCannotSplitContinuousConsumption() {
+        let initial = now.addingTimeInterval(3600)
+        let later = initial.addingTimeInterval(1500)
+        let earlier = initial.addingTimeInterval(-600)
+        let points = [
+            point(-1_300, 92, 241_000),
+            point(-130, 93, 5_923_500),
+            QuotaCyclePoint(date: now.addingTimeInterval(-80), minutes: 10_080, resetsAt: later,
+                            limitID: "codex", used: 93, tokens: 187_500),
+            QuotaCyclePoint(date: now.addingTimeInterval(-70), minutes: 10_080, resetsAt: earlier,
+                            limitID: "codex", used: 94, tokens: 100)
+        ]
+        let cycles = QuotaCycle.history(local: points, samples: [], resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [6_352_100])
+        #expect(cycles.first?.resetAt == nil)
+        #expect(cycles.first?.used == 94)
+    }
+
+    @Test func scheduledExpiryStillStartsANewPeriodWithoutARecordedRedemption() {
+        let end = now.addingTimeInterval(-300)
+        let first = QuotaCyclePoint(date: end.addingTimeInterval(-500), minutes: 10_080,
+                                    resetsAt: end, limitID: "codex", used: 0, tokens: 0)
+        let second = QuotaCyclePoint(date: end.addingTimeInterval(-1), minutes: 10_080,
+                                     resetsAt: end, limitID: "codex", used: 30, tokens: 30)
+        let cycles = QuotaCycle.history(local: [first, second, point(-10, 35, 40)], samples: [],
+                                        resets: [], selectedLimit: "codex", now: now)
+        #expect(cycles.map(\.tokens) == [40, 30])
+        #expect(cycles.last?.resetAt == nil)
+    }
+
     @Test func cachedArchiveSegmentsContributeOnceWithoutRestoringLiveQuota() async throws {
         let base = TestFixtureDirectory.root.appendingPathComponent(UUID().uuidString)
         let root = base.appendingPathComponent(".codex")
