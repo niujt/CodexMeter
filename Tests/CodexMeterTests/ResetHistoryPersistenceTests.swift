@@ -50,9 +50,9 @@ struct ResetHistoryPersistenceTests {
 
         let unused = Loader([], timeout: true)
         let third = ResetHistoryStore(loader: { _, known in try await unused.load(known) },
-                                      balanceLoader: { _ in 4 }, archiveDirectory: root, clock: { later })
+                                      balanceLoader: { _ in ResetCardBalance(availableCount: 4) }, archiveDirectory: root, clock: { later })
         await third.refresh(context: account)
-        #expect(third.availableCount == 4)
+        #expect(third.balance?.availableCount == 4)
         #expect(third.events == [newer, updated])
         #expect(await unused.calls == 0)
     }

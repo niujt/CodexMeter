@@ -29,19 +29,58 @@ struct ResetHistoryPage: Decodable, Sendable {
     }
 
     static func decode(_ data: Data) throws -> Self {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let value = try container.decode(String.self)
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: value) { return date }
-            formatter.formatOptions = [.withInternetDateTime]
-            if let date = formatter.date(from: value) { return date }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid event timestamp")
-        }
-        return try decoder.decode(Self.self, from: data)
+        try resetDecoder().decode(Self.self, from: data)
     }
+}
+
+struct ResetCardBalance: Sendable, Decodable {
+    let availableCount: Int
+    let nextExpiration: Date?
+
+    init(availableCount: Int, nextExpiration: Date? = nil) {
+        self.availableCount = availableCount
+        self.nextExpiration = nextExpiration
+    }
+
+    private enum CodingKeys: String, CodingKey { case availableCount = "available_count", credits }
+
+    init(from decoder: Decoder) throws {
+        struct Credit: Decodable {
+            let isAvailable: Bool
+            let expiration: Date?
+
+            enum CodingKeys: String, CodingKey { case status, expiration = "expires_at" }
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                isAvailable = try fields.decode(String.self, forKey: .status) == "available"
+                expiration = isAvailable ? try? fields.decode(Date.self, forKey: .expiration) : nil
+            }
+        }
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        availableCount = try fields.decode(Int.self, forKey: .availableCount)
+        guard availableCount >= 0 else { throw ResetHistoryError.invalidResponse }
+
+        // Keep the authoritative count even if optional details are missing or malformed.
+        let credits = try? fields.decode([Credit].self, forKey: .credits)
+        let available = credits?.filter(\.isAvailable) ?? []
+        let dates = available.compactMap(\.expiration)
+        nextExpiration = available.count == availableCount && dates.count == availableCount ? dates.min() : nil
+    }
+}
+
+private func resetDecoder() -> JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .custom { decoder in
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        if let date = formatter.date(from: value) { return date }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid event timestamp")
+    }
+    return decoder
 }
 
 enum ResetHistoryError: LocalizedError {
@@ -115,12 +154,12 @@ actor ResetHistoryClient {
     }
 
     // Expirations and gaps in the event history make a local running total unreliable.
-    func availableCount(context: CodexDataContext) async throws -> Int {
-        struct Balance: Decodable { let available_count: Int }
+    func balance(context: CodexDataContext) async throws -> ResetCardBalance {
         let data = try await withReader(context: context) { try await $0(.balance) }
-        guard let balance = try? JSONDecoder().decode(Balance.self, from: data),
-              balance.available_count >= 0 else { throw ResetHistoryError.invalidResponse }
-        return balance.available_count
+        guard let balance = try? resetDecoder().decode(ResetCardBalance.self, from: data) else {
+            throw ResetHistoryError.invalidResponse
+        }
+        return balance
     }
 
     private typealias Reader = @Sendable (Endpoint) async throws -> Data

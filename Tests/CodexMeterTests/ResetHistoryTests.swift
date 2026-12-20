@@ -50,32 +50,52 @@ struct ResetHistoryTests {
         let balance = Loader()
         let events = Loader()
         let history = ResetHistoryStore(loader: { context, _ in try await events.load(context) },
-                                        balanceLoader: { context in try await balance.load(context).count })
+                                        balanceLoader: { context in
+            ResetCardBalance(availableCount: try await balance.load(context).count)
+        })
         let account = context()
         await history.refresh(context: account)
         await history.refresh(context: account)
-        #expect(history.availableCount == 0)
+        #expect(history.balance?.availableCount == 0)
         #expect(await balance.calls == 1)
         await balance.setFails(true)
         await history.refresh(context: account, force: true)
-        #expect(history.availableCount == nil)
+        #expect(history.balance == nil)
         #expect(history.hasLoaded && history.error == nil)
         await balance.setFails(false)
         await history.refresh(context: account)
-        #expect(history.availableCount == 0)
+        #expect(history.balance?.availableCount == 0)
         #expect(await events.calls == 2)
         await events.setFails(true)
         await history.refresh(context: account, force: true)
-        #expect(history.error != nil && history.availableCount == 0)
+        #expect(history.error != nil && history.balance?.availableCount == 0)
         history.synchronize(context: context(account: "B"))
-        #expect(history.availableCount == nil)
+        #expect(history.balance == nil)
+    }
+
+    @Test @MainActor func expirationInvalidatesBalanceBeforeHistoryCacheExpires() async {
+        let clock = Clock()
+        let deadline = clock.now.addingTimeInterval(30)
+        let events = Loader()
+        let history = ResetHistoryStore(loader: { context, _ in try await events.load(context) },
+                                        balanceLoader: { context in
+            if await clock.now < deadline { return ResetCardBalance(availableCount: 1, nextExpiration: deadline) }
+            return ResetCardBalance(availableCount: 0)
+        }, clock: { clock.now })
+        await history.refresh(context: context())
+        #expect(history.balance?.nextExpiration == deadline)
+        clock.now = deadline
+        await history.refresh(context: context())
+        #expect(history.balance?.availableCount == 0)
+        #expect(history.balance?.nextExpiration == nil)
+        #expect(await events.calls == 1)
     }
 
     @Test @MainActor func lateBalanceCannotLeakAcrossAccounts() async {
         let pending = PendingLoader()
         let history = ResetHistoryStore(loader: { _, _ in [] }, balanceLoader: { context in
-            if context.accountIdentity == "A" { return try await pending.load(context).count }
-            return 2
+            if context.accountIdentity == "A" { return ResetCardBalance(availableCount: try await pending.load(context).count) }
+            return ResetCardBalance(availableCount: 2)
         })
         let account = context()
         let oldRequest = Task { await history.refresh(context: account) }
@@ -83,7 +103,7 @@ struct ResetHistoryTests {
         await history.refresh(context: context(account: "B"))
         await pending.finishFirst(with: [])
         await oldRequest.value
-        #expect(history.availableCount == 2)
+        #expect(history.balance?.availableCount == 2)
         #expect(!history.isLoading)
     }
 

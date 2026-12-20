@@ -6,11 +6,11 @@ import Observation
 @Observable
 final class ResetHistoryStore {
     typealias Loader = @Sendable (CodexDataContext, [ResetHistoryEvent]) async throws -> [ResetHistoryEvent]
-    typealias BalanceLoader = @Sendable (CodexDataContext) async throws -> Int
+    typealias BalanceLoader = @Sendable (CodexDataContext) async throws -> ResetCardBalance
     static let cacheLifetime: TimeInterval = 5 * 60
 
     private(set) var events: [ResetHistoryEvent] = []
-    private(set) var availableCount: Int?
+    private(set) var balance: ResetCardBalance?
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var error: String?
@@ -30,7 +30,7 @@ final class ResetHistoryStore {
     convenience init(archiveDirectory: URL? = nil) {
         let client = ResetHistoryClient()
         self.init(loader: { try await client.load(context: $0, knownEvents: $1) },
-                  balanceLoader: { try await client.availableCount(context: $0) },
+                  balanceLoader: { try await client.balance(context: $0) },
                   archiveDirectory: archiveDirectory)
     }
 
@@ -51,7 +51,7 @@ final class ResetHistoryStore {
         generation = UUID()
         contextID = nextID
         events = []
-        availableCount = nil
+        balance = nil
         balanceCheckedAt = nil
         isLoading = false
         hasLoaded = false
@@ -84,13 +84,14 @@ final class ResetHistoryStore {
             return (0..<Self.cacheLifetime).contains(now.timeIntervalSince(date))
         }
         let needsHistory = force || !isFresh(loadedAt)
-        let needsBalance = balanceLoader != nil && (force || !isFresh(balanceCheckedAt))
+        let expired = balance?.nextExpiration.map { $0 <= now } ?? false
+        let needsBalance = balanceLoader != nil && (force || expired || !isFresh(balanceCheckedAt))
         guard needsHistory || needsBalance else { return }
 
         let request = generation
         isLoading = true
         if needsHistory { error = nil }
-        if needsBalance { availableCount = nil }
+        if needsBalance { balance = nil }
         // The request belongs to the shared store, so leaving the page can still populate its cache.
         let task = Task { [weak self] in
             guard let self, self.generation == request, !Task.isCancelled else { return }
@@ -107,10 +108,10 @@ final class ResetHistoryStore {
 
     private func refreshBalance(_ context: CodexDataContext, request: UUID, needed: Bool) async {
         guard needed, let balanceLoader, generation == request, !Task.isCancelled else { return }
-        let count = try? await balanceLoader(context)
+        let result = try? await balanceLoader(context)
         guard generation == request, !Task.isCancelled else { return }
-        availableCount = count
-        balanceCheckedAt = count == nil ? nil : clock()
+        balance = result
+        balanceCheckedAt = result == nil ? nil : clock()
     }
 
     private func refreshEvents(_ context: CodexDataContext, request: UUID) async {

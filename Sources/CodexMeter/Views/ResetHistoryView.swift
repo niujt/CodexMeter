@@ -10,13 +10,19 @@ struct ResetHistoryView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("额度重置卡记录", systemImage: "clock.arrow.circlepath").font(.headline)
-                if let count = history.availableCount {
-                    Text("剩余 \(count) 张")
+                if let balance = history.balance {
+                    Text("剩余 \(balance.availableCount) 张")
                         .font(.callout.weight(.semibold).monospacedDigit())
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color.accentColor.opacity(0.10), in: Capsule())
+                    if balance.availableCount > 0 {
+                        expirationLabel(balance)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(DashboardPalette.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } else if store.context?.quotaScope != nil {
                     Text(history.isLoading ? "查询余额中…" : "余额暂不可用")
                         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -68,6 +74,12 @@ struct ResetHistoryView: View {
             showsAllEvents = false
             await refresh()
         }
+    }
+
+    private func expirationLabel(_ balance: ResetCardBalance) -> Text {
+        guard let date = balance.nextExpiration else { return Text("到期时间未知") }
+        let stamp = date.formatted(.dateTime.year().month().day().hour().minute().timeZone())
+        return balance.availableCount == 1 ? Text("\(stamp) 到期") : Text("最早于 \(stamp) 到期")
     }
 
     @MainActor

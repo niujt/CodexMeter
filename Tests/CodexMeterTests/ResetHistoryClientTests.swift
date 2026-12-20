@@ -102,7 +102,38 @@ struct ResetHistoryClientTests {
                 #expect(request.httpBody == nil)
                 return (Data(#"{"available_count":\#(count),"credits":[{"status":"expired"}]}"#.utf8), 200)
             })
-            #expect(try await client.availableCount(context: context) == count)
+            #expect(try await client.balance(context: context).availableCount == count)
+        }
+    }
+
+    @Test func balanceShowsOnlyAvailableCardsAndSelectsEarliestExpiration() async throws {
+        let context = try syntheticContext()
+        let client = ResetHistoryClient(transport: { _ in
+            (Data(#"""
+            {"available_count":2,"credits":[
+              {"status":"used","expires_at":"not-a-date"},
+              {"status":"expired","expires_at":"2026-11-01T00:00:00Z"},
+              {"status":"available","expires_at":"2027-01-02T10:00:00Z"},
+              {"status":"available","expires_at":"2026-12-31T23:45:00.000+08:00"}
+            ]}
+            """#.utf8), 200)
+        })
+        let balance = try await client.balance(context: context)
+        #expect(balance.availableCount == 2)
+        #expect(balance.nextExpiration == ISO8601DateFormatter().date(from: "2026-12-31T15:45:00Z"))
+    }
+
+    @Test func incompleteDetailsKeepCountWithoutGuessingExpiration() async throws {
+        let context = try syntheticContext()
+        for credits in [#"[]"#, #"[{"status":"available","expires_at":null}]"#,
+                        #"[{"status":"available","expires_at":"invalid"}]"#,
+                        #"[{"status":"redeemed","expires_at":"2026-12-31T00:00:00Z"}]"#] {
+            let client = ResetHistoryClient(transport: { _ in
+                (Data(#"{"available_count":1,"credits":\#(credits)}"#.utf8), 200)
+            })
+            let balance = try await client.balance(context: context)
+            #expect(balance.availableCount == 1)
+            #expect(balance.nextExpiration == nil)
         }
     }
 
@@ -110,7 +141,7 @@ struct ResetHistoryClientTests {
         let context = try syntheticContext()
         for body in ["{}", #"{"available_count":null}"#, #"{"available_count":-1}"#, #"{"available_count":"0"}"#] {
             let client = ResetHistoryClient(transport: { _ in (Data(body.utf8), 200) })
-            await #expect(throws: ResetHistoryError.self) { try await client.availableCount(context: context) }
+            await #expect(throws: ResetHistoryError.self) { try await client.balance(context: context) }
         }
     }
 
