@@ -9,23 +9,36 @@ struct ResetHistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("使用限额重置", systemImage: "clock.arrow.circlepath").font(.headline)
+                Label("额度重置卡记录", systemImage: "clock.arrow.circlepath").font(.headline)
+                if let count = history.availableCount {
+                    Text("剩余 \(count) 张")
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.10), in: Capsule())
+                } else if store.context?.quotaScope != nil {
+                    Text(history.isLoading ? "查询余额中…" : "余额暂不可用")
+                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                }
                 Spacer()
-                Text("账户历史").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                Button(history.isLoading ? "读取中…" : "刷新重置历史") {
+                Button(history.isLoading ? "读取中…" : "刷新记录") {
                     Task { await refresh(force: true) }
                 }
                 .disabled(history.isLoading || store.context?.quotaScope == nil)
             }
+            Text("重置卡可用于主动重置额度。仅凭额度周期中的「提前重置」，无法判断是否使用了重置卡。")
+                .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
             if history.isLoading {
-                ProgressView(history.hasLoaded ? "正在补取新记录…" : "正在读取重置历史…").controlSize(.small)
+                ProgressView(history.hasLoaded ? "正在同步重置卡信息…" : "正在读取重置卡记录…").controlSize(.small)
             } else if let error = history.error {
                 Text(error).font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
             } else if history.hasLoaded && history.events.isEmpty {
-                Text("暂无获得或使用重置次数的记录。")
+                Text("暂无获得或使用重置卡的记录。")
                     .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
             } else if !history.hasLoaded {
-                Text(store.context?.quotaScope == nil ? store.accountStatus : "自动同步当前账户的重置历史，已同步的记录会保存在本地；仅查询，不消耗重置次数。")
+                Text(store.context?.quotaScope == nil ? store.accountStatus : "当前账户的重置卡记录会自动同步并保存在本地。同步不会消耗重置卡。")
                     .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
             }
             if let warning = history.persistenceWarning {

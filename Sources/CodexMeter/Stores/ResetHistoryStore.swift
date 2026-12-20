@@ -6,9 +6,11 @@ import Observation
 @Observable
 final class ResetHistoryStore {
     typealias Loader = @Sendable (CodexDataContext, [ResetHistoryEvent]) async throws -> [ResetHistoryEvent]
+    typealias BalanceLoader = @Sendable (CodexDataContext) async throws -> Int
     static let cacheLifetime: TimeInterval = 5 * 60
 
     private(set) var events: [ResetHistoryEvent] = []
+    private(set) var availableCount: Int?
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var error: String?
@@ -19,14 +21,24 @@ final class ResetHistoryStore {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private let loader: Loader
+    @ObservationIgnored private let balanceLoader: BalanceLoader?
+    @ObservationIgnored private var balanceCheckedAt: Date?
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private let archive: ResetHistoryArchive?
     @ObservationIgnored private var partition: String?
 
-    init(loader: @escaping Loader = { try await ResetHistoryClient().load(context: $0, knownEvents: $1) },
+    convenience init(archiveDirectory: URL? = nil) {
+        let client = ResetHistoryClient()
+        self.init(loader: { try await client.load(context: $0, knownEvents: $1) },
+                  balanceLoader: { try await client.availableCount(context: $0) },
+                  archiveDirectory: archiveDirectory)
+    }
+
+    init(loader: @escaping Loader, balanceLoader: BalanceLoader? = nil,
          archiveDirectory: URL? = nil,
          clock: @escaping () -> Date = { .now }) {
         self.loader = loader
+        self.balanceLoader = balanceLoader
         self.clock = clock
         archive = archiveDirectory.map { ResetHistoryArchive(directory: $0) }
     }
@@ -39,6 +51,8 @@ final class ResetHistoryStore {
         generation = UUID()
         contextID = nextID
         events = []
+        availableCount = nil
+        balanceCheckedAt = nil
         isLoading = false
         hasLoaded = false
         loadedAt = nil
@@ -64,52 +78,68 @@ final class ResetHistoryStore {
         synchronize(context: context)
         guard let context, context.quotaScope != nil else { return }
         if let loadTask { await loadTask.value; return }
-        if !force, let loadedAt {
-            let age = clock().timeIntervalSince(loadedAt)
-            if age >= 0 && age < Self.cacheLifetime { return }
+        let now = clock()
+        func isFresh(_ date: Date?) -> Bool {
+            guard let date else { return false }
+            return (0..<Self.cacheLifetime).contains(now.timeIntervalSince(date))
         }
+        let needsHistory = force || !isFresh(loadedAt)
+        let needsBalance = balanceLoader != nil && (force || !isFresh(balanceCheckedAt))
+        guard needsHistory || needsBalance else { return }
 
         let request = generation
-        let loader = loader
-        let knownEvents = events
         isLoading = true
-        error = nil
+        if needsHistory { error = nil }
+        if needsBalance { availableCount = nil }
         // The request belongs to the shared store, so leaving the page can still populate its cache.
         let task = Task { [weak self] in
-            defer {
-                if let self, self.generation == request {
-                    self.isLoading = false
-                    self.loadTask = nil
-                }
-            }
-            do {
-                let loaded = try await loader(context, knownEvents)
-                guard let self, self.generation == request, !Task.isCancelled else { return }
-                var merged = Dictionary(knownEvents.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-                for event in loaded { merged[event.id] = event }
-                self.events = ResetHistoryClient.sorted(merged.values)
-                self.hasLoaded = true
-                self.loadedAt = self.clock()
-                self.hasSavedHistory = false
-                if let archive = self.archive, let partition = self.partition, let checkedAt = self.loadedAt {
-                    do {
-                        try archive.save(events: self.events, checkedAt: checkedAt, partition: partition)
-                        self.persistenceWarning = nil
-                        self.hasSavedHistory = true
-                    } catch {
-                        self.persistenceWarning = "记录已读取，但本地保存失败；请检查应用数据目录是否可写。"
-                    }
-                }
-            } catch {
-                guard let self, self.generation == request, !Task.isCancelled else { return }
-                if (error as? URLError)?.code == .timedOut {
-                    self.error = self.hasLoaded ? "同步超时，已保留本地历史，稍后可刷新重试。" : "读取超时，请稍后刷新重试。"
-                } else {
-                    self.error = self.hasLoaded ? "同步失败，已保留本地历史：\(error.localizedDescription)" : error.localizedDescription
-                }
-            }
+            guard let self, self.generation == request, !Task.isCancelled else { return }
+            async let balance: Void = self.refreshBalance(context, request: request, needed: needsBalance)
+            if needsHistory { await self.refreshEvents(context, request: request) }
+            await balance
+            guard self.generation == request else { return }
+            self.isLoading = false
+            self.loadTask = nil
         }
         loadTask = task
         await task.value
+    }
+
+    private func refreshBalance(_ context: CodexDataContext, request: UUID, needed: Bool) async {
+        guard needed, let balanceLoader, generation == request, !Task.isCancelled else { return }
+        let count = try? await balanceLoader(context)
+        guard generation == request, !Task.isCancelled else { return }
+        availableCount = count
+        balanceCheckedAt = count == nil ? nil : clock()
+    }
+
+    private func refreshEvents(_ context: CodexDataContext, request: UUID) async {
+        let knownEvents = events
+        do {
+            let loaded = try await loader(context, knownEvents)
+            guard generation == request, !Task.isCancelled else { return }
+            var merged = Dictionary(knownEvents.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            for event in loaded { merged[event.id] = event }
+            events = ResetHistoryClient.sorted(merged.values)
+            hasLoaded = true
+            loadedAt = clock()
+            hasSavedHistory = false
+            if let archive, let partition, let checkedAt = loadedAt {
+                do {
+                    try archive.save(events: events, checkedAt: checkedAt, partition: partition)
+                    persistenceWarning = nil
+                    hasSavedHistory = true
+                } catch {
+                    persistenceWarning = "记录已读取，但本地保存失败；请检查应用数据目录是否可写。"
+                }
+            }
+        } catch {
+            guard generation == request, !Task.isCancelled else { return }
+            if (error as? URLError)?.code == .timedOut {
+                self.error = hasLoaded ? "同步超时，已保留本地历史，稍后可刷新重试。" : "读取超时，请稍后刷新重试。"
+            } else {
+                self.error = hasLoaded ? "同步失败，已保留本地历史：\(error.localizedDescription)" : error.localizedDescription
+            }
+        }
     }
 }

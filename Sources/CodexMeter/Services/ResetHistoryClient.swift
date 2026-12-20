@@ -7,8 +7,8 @@ struct ResetHistoryEvent: Codable, Identifiable, Equatable, Sendable {
 
     var title: String {
         switch kind {
-        case "granted": "已获得重置次数"
-        case "used", "redeemed": "已使用重置次数"
+        case "granted": "已获得重置卡"
+        case "used", "redeemed": "已使用重置卡"
         default: "其他重置记录"
         }
     }
@@ -51,9 +51,9 @@ enum ResetHistoryError: LocalizedError {
         switch self {
         case .loginRequired: "未找到可用的 Codex 登录凭据，请先在 Codex 登录 ChatGPT 账户，并确认数据目录。"
         case .accountChanged: "读取期间账户已变化，请重新查询。"
-        case .rejected(let status): "重置历史读取失败（HTTP \(status)）。请确认登录状态；此接口可能不接受当前登录凭据。"
-        case .invalidResponse: "重置历史响应无法识别，请稍后重试。"
-        case .incomplete: "重置历史分页未完成，请重试。"
+        case .rejected(let status): "读取重置卡记录失败（HTTP \(status)）。请确认登录状态，当前登录凭据可能不适用于此接口。"
+        case .invalidResponse: "无法识别重置卡记录，请稍后重试。"
+        case .incomplete: "重置卡记录未读取完整，请重试。"
         }
     }
 }
@@ -79,10 +79,22 @@ actor ResetHistoryClient {
         self.retryDelay = retryDelay
     }
 
+    private enum Endpoint: Sendable {
+        case balance
+        case history(String?)
+    }
+
     // This is the first-party desktop settings endpoint, not a public API contract.
     static func request(token: String, accountID: String, cursor: String?) -> URLRequest {
-        var url = URLComponents(string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/history")!
-        if let cursor, !cursor.isEmpty { url.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
+        request(token: token, accountID: accountID, endpoint: .history(cursor))
+    }
+
+    private static func request(token: String, accountID: String, endpoint: Endpoint) -> URLRequest {
+        var url = URLComponents(string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")!
+        if case .history(let cursor) = endpoint {
+            url.path += "/history"
+            if let cursor, !cursor.isEmpty { url.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
+        }
         var request = URLRequest(url: url.url!)
         request.httpMethod = "GET"
         request.timeoutInterval = 20
@@ -93,6 +105,28 @@ actor ResetHistoryClient {
     }
 
     func load(context: CodexDataContext, knownEvents: [ResetHistoryEvent] = []) async throws -> [ResetHistoryEvent] {
+        try await withReader(context: context) { read in
+            try await Self.collect(knownEvents: knownEvents) { cursor in
+                let data = try await read(.history(cursor))
+                guard let page = try? ResetHistoryPage.decode(data) else { throw ResetHistoryError.invalidResponse }
+                return page
+            }
+        }
+    }
+
+    // Expirations and gaps in the event history make a local running total unreliable.
+    func availableCount(context: CodexDataContext) async throws -> Int {
+        struct Balance: Decodable { let available_count: Int }
+        let data = try await withReader(context: context) { try await $0(.balance) }
+        guard let balance = try? JSONDecoder().decode(Balance.self, from: data),
+              balance.available_count >= 0 else { throw ResetHistoryError.invalidResponse }
+        return balance.available_count
+    }
+
+    private typealias Reader = @Sendable (Endpoint) async throws -> Data
+
+    private func withReader<T: Sendable>(context: CodexDataContext,
+                                         perform: (@escaping Reader) async throws -> T) async throws -> T {
         guard let home = context.source.home, let identity = context.accountIdentity else {
             throw ResetHistoryError.loginRequired
         }
@@ -109,11 +143,11 @@ actor ResetHistoryClient {
         defer { session.invalidateAndCancel() }
         let transport = transport
         let retryDelay = retryDelay
-        return try await Self.collect(knownEvents: knownEvents) { cursor in
+        return try await perform { endpoint in
             for attempt in 0...1 {
                 try Task.checkCancellation()
                 let auth = try credentials()
-                let request = Self.request(token: auth.token, accountID: auth.accountID, cursor: cursor)
+                let request = Self.request(token: auth.token, accountID: auth.accountID, endpoint: endpoint)
                 do {
                     let data: Data
                     let status: Int
@@ -128,10 +162,9 @@ actor ResetHistoryClient {
                     try Task.checkCancellation()
                     _ = try credentials()
                     guard status == 200 else { throw ResetHistoryError.rejected(status) }
-                    guard let page = try? ResetHistoryPage.decode(data) else { throw ResetHistoryError.invalidResponse }
-                    return page
+                    return data
                 } catch {
-                    // Retry the same page once; never replay authentication failures or cancelled work.
+                    // Retry the same read once; never replay authentication failures or cancelled work.
                     guard attempt == 0, !Task.isCancelled, let error = error as? URLError,
                           [.timedOut, .networkConnectionLost].contains(error.code) else { throw error }
                     _ = try credentials()

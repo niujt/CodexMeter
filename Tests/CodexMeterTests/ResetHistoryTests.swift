@@ -46,6 +46,47 @@ struct ResetHistoryTests {
                          accountIdentity: account, since: Date(timeIntervalSince1970: 1_790_000_000))
     }
 
+    @Test @MainActor func balanceRefreshIsIndependentOfHistoryAndRespectsAccountChanges() async {
+        let balance = Loader()
+        let events = Loader()
+        let history = ResetHistoryStore(loader: { context, _ in try await events.load(context) },
+                                        balanceLoader: { context in try await balance.load(context).count })
+        let account = context()
+        await history.refresh(context: account)
+        await history.refresh(context: account)
+        #expect(history.availableCount == 0)
+        #expect(await balance.calls == 1)
+        await balance.setFails(true)
+        await history.refresh(context: account, force: true)
+        #expect(history.availableCount == nil)
+        #expect(history.hasLoaded && history.error == nil)
+        await balance.setFails(false)
+        await history.refresh(context: account)
+        #expect(history.availableCount == 0)
+        #expect(await events.calls == 2)
+        await events.setFails(true)
+        await history.refresh(context: account, force: true)
+        #expect(history.error != nil && history.availableCount == 0)
+        history.synchronize(context: context(account: "B"))
+        #expect(history.availableCount == nil)
+    }
+
+    @Test @MainActor func lateBalanceCannotLeakAcrossAccounts() async {
+        let pending = PendingLoader()
+        let history = ResetHistoryStore(loader: { _, _ in [] }, balanceLoader: { context in
+            if context.accountIdentity == "A" { return try await pending.load(context).count }
+            return 2
+        })
+        let account = context()
+        let oldRequest = Task { await history.refresh(context: account) }
+        await pending.waitForCalls(1)
+        await history.refresh(context: context(account: "B"))
+        await pending.finishFirst(with: [])
+        await oldRequest.value
+        #expect(history.availableCount == 2)
+        #expect(!history.isLoading)
+    }
+
     @Test @MainActor func cachesEmptyHistoryUntilExpiryAndManualRefreshBypassesCache() async {
         let clock = Clock()
         let loader = Loader()
@@ -142,8 +183,9 @@ struct ResetHistoryTests {
         let data = Data(#"{"events":[{"id":"used","kind":"used","occurred_at":"2026-09-06T05:16:00Z"},{"id":"grant","kind":"granted","occurred_at":"2026-09-05T04:19:00.123Z"},{"id":"other","kind":"future_kind","occurred_at":"2026-09-04T10:09:00+08:00"}],"next_cursor":"page 2"}"#.utf8)
         let page = try ResetHistoryPage.decode(data)
         #expect(page.events.count == 3)
-        #expect(page.events[0].title == "已使用重置次数")
-        #expect(page.events[1].title == "已获得重置次数")
+        #expect(page.events[0].title == "已使用重置卡")
+        #expect(page.events[1].title == "已获得重置卡")
+        #expect(ResetHistoryEvent(id: "redeemed", kind: "redeemed", occurredAt: .now).title == "已使用重置卡")
         #expect(page.events[2].title == "其他重置记录")
         #expect(page.events[0].occurredAt == ISO8601DateFormatter().date(from: "2026-09-06T05:16:00Z"))
         #expect(page.nextCursor == "page 2")

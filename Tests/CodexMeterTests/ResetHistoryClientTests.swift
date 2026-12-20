@@ -92,6 +92,28 @@ struct ResetHistoryClientTests {
         return CodexDataContext(source: CodexDataSource(root: home), accountIdentity: credentials.identity, since: now)
     }
 
+    @Test func balanceUsesReadOnlyAvailableCountEvenWhenCreditListDiffers() async throws {
+        let context = try syntheticContext()
+        for count in [0, 3] {
+            let client = ResetHistoryClient(transport: { request in
+                #expect(request.httpMethod == "GET")
+                #expect(request.url?.absoluteString == "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")
+                #expect(request.value(forHTTPHeaderField: "ChatGPT-Account-Id") == "synthetic-account")
+                #expect(request.httpBody == nil)
+                return (Data(#"{"available_count":\#(count),"credits":[{"status":"expired"}]}"#.utf8), 200)
+            })
+            #expect(try await client.availableCount(context: context) == count)
+        }
+    }
+
+    @Test func missingOrInvalidBalanceIsNeverZero() async throws {
+        let context = try syntheticContext()
+        for body in ["{}", #"{"available_count":null}"#, #"{"available_count":-1}"#, #"{"available_count":"0"}"#] {
+            let client = ResetHistoryClient(transport: { _ in (Data(body.utf8), 200) })
+            await #expect(throws: ResetHistoryError.self) { try await client.availableCount(context: context) }
+        }
+    }
+
     @Test func timeoutRetriesSameReadOnceAndCanRecoverWithoutAnotherClick() async throws {
         let context = try syntheticContext()
         let transport = Transport([.timeout, .success])
