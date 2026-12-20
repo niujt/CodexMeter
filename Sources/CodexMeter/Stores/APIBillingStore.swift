@@ -77,6 +77,7 @@ final class APIBillingStore {
             key = credential
         } catch { invalidate(); hasCredential = false; fingerprint = nil; errorMessage = Self.safeMessage(error); return }
         guard !isRefreshing else { return }
+        let budget = self.budget
         let start = budget?.interval(at: now).start
         if !force, cycle?.periodStart == start, let lastAttempt, now >= lastAttempt, now.timeIntervalSince(lastAttempt) < 300,
            snapshot?.periodStart == APIBillingSnapshot.monthStart(at: now) { return }
@@ -87,10 +88,19 @@ final class APIBillingStore {
         let client = client
         let pending = Task { () throws -> (APIBillingSnapshot, APIBillingSnapshot?) in
             let month = try await client.load(key: key, now: now)
-            guard let start else { return (month, nil) }
-            if start == month.periodStart { return (month, month) }
+            guard let budget, let start else { return (month, nil) }
             try Task.checkCancellation()
-            return (month, try await client.load(key: key, now: now, cycleStart: start))
+            var cycle = month
+            if start != month.periodStart {
+                cycle = try await client.load(key: key, now: now, cycleStart: start)
+            }
+            if cycle.costs.value?.usd != nil {
+                // Recompute from raw costs on every refresh, including late postings.
+                // The instant before reset also handles short months for days 29–31.
+                let previous = budget.interval(at: start.addingTimeInterval(-1))
+                cycle.previousCycleCosts = try await client.loadCosts(key: key, interval: previous)
+            }
+            return (month, cycle)
         }
         task = pending
         do {

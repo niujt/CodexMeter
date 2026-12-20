@@ -41,19 +41,26 @@ actor OpenAIBillingClient {
         return request
     }
 
-    func load(key: String, now: Date = .now, cycleStart: Date? = nil) async throws -> APIBillingSnapshot {
-        guard APIKeychain.isValid(key) else { throw APIBillingError.invalidKey }
-        let start = cycleStart ?? APIBillingSnapshot.monthStart(at: now)
-        let end = APIBillingSnapshot.queryEnd(at: now)
+    private func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForResource = 90
-        let session = URLSession(configuration: configuration, delegate: APIBillingSessionDelegate(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        return URLSession(configuration: configuration, delegate: APIBillingSessionDelegate(), delegateQueue: nil)
+    }
 
-        let costs: APIBillingResult<APICosts> = await result {
+    func loadCosts(key: String, interval: DateInterval) async throws -> APIBillingResult<APICosts> {
+        guard APIKeychain.isValid(key) else { throw APIBillingError.invalidKey }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let costs = await loadCosts(key: key, start: interval.start, end: interval.end, session: session)
+        try Task.checkCancellation()
+        return costs
+    }
+
+    private func loadCosts(key: String, start: Date, end: Date, session: URLSession) async -> APIBillingResult<APICosts> {
+        await result {
             let rows: [CostRow] = try await self.rows(.costs, key: key, start: start, end: end, session: session)
             var costs = APICosts()
             for row in rows {
@@ -65,6 +72,16 @@ actor OpenAIBillingClient {
             }
             return costs
         }
+    }
+
+    func load(key: String, now: Date = .now, cycleStart: Date? = nil) async throws -> APIBillingSnapshot {
+        guard APIKeychain.isValid(key) else { throw APIBillingError.invalidKey }
+        let start = cycleStart ?? APIBillingSnapshot.monthStart(at: now)
+        let end = APIBillingSnapshot.queryEnd(at: now)
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+
+        let costs = await loadCosts(key: key, start: start, end: end, session: session)
         try Task.checkCancellation()
         let usage: APIBillingResult<APIUsageTotals> = await result {
             let rows: [UsageRow] = try await self.rows(.usage, key: key, start: start, end: end, session: session)

@@ -189,12 +189,15 @@ private struct OpenAIBudgetPanel: View {
     }
 
     var body: some View {
+        let now = Date.now
+        let cycle = billing.currentCycle(at: now)
+        let budgetUsage = billing.budget?.usage(for: cycle)
         DashboardPanel {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("周期预算").font(.headline)
                     Spacer()
-                    if let budget = billing.budget, let spent = billing.currentCycle(at: .now)?.costs.value?.usd, spent > budget.amount {
+                    if let budget = billing.budget, let budgetUsage, budgetUsage.total > budget.amount {
                         StatusTip(text: "超出预算", icon: "exclamationmark.triangle.fill", color: DashboardPalette.quotaColor(.red))
                     }
                 }
@@ -212,14 +215,14 @@ private struct OpenAIBudgetPanel: View {
                 }
                 if draft == nil { Text("请输入正数，最多两位小数。").foregroundStyle(DashboardPalette.quotaColor(.yellow)) }
                 if let budget = billing.budget {
-                    let now = Date.now
-                    let cycle = billing.currentCycle(at: now)
                     FlatDivider()
                     Text(budget.resetText(at: now) + " · UTC 00:00").font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
-                    if let spent = cycle?.costs.value?.usd {
-                        Text(budget.summary(spent: spent)).font(.title3.weight(.semibold)).monospacedDigit()
-                        ProgressView(value: min(1, max(0, NSDecimalNumber(decimal: spent / budget.amount).doubleValue)))
+                    if let budgetUsage {
+                        Text(budget.summary(budgetUsage)).font(.title3.weight(.semibold)).monospacedDigit()
+                        ProgressView(value: min(1, max(0, NSDecimalNumber(decimal: budgetUsage.total / budget.amount).doubleValue)))
                             .accessibilityLabel("本周期预算已使用比例")
+                    } else if let spent = cycle?.costs.value?.usd {
+                        Text("本期消费 \(spent.formatted(.currency(code: "USD"))) · 预计剩余暂不可用")
                     } else {
                         Text("周期消费和剩余额度暂不可用")
                     }
@@ -228,7 +231,7 @@ private struct OpenAIBudgetPanel: View {
                     }
                     if let cycle {
                         ForEach(cycle.warnings, id: \.self) { Text($0).foregroundStyle(DashboardPalette.quotaColor(.yellow)) }
-                        Text("统计自 " + cycle.periodStart.formatted(.iso8601.year().month().day()) + " UTC · 剩余按额度减组织消费估算，实际余额以官网为准。")
+                        Text("统计自 " + cycle.periodStart.formatted(.iso8601.year().month().day()) + " UTC · 预计剩余扣除本期消费和上期超额，两期均按当前额度估算，实际余额以官网为准。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

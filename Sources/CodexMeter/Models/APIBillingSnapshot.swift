@@ -50,10 +50,15 @@ struct APIBillingSnapshot: Sendable {
     let costs: APIBillingResult<APICosts>
     let usage: APIBillingResult<APIUsageTotals>
     let spendLimit: APIBillingResult<APISpendLimitState>
+    var previousCycleCosts: APIBillingResult<APICosts>?
 
     var warnings: [String] {
-        [("费用", costs.error), ("Token 用量", usage.error), ("消费上限", spendLimit.error)]
+        var messages = [("费用", costs.error), ("Token 用量", usage.error), ("消费上限", spendLimit.error)]
             .compactMap { label, error in error.map { "\(label)：\($0.localizedDescription)" } }
+        if let previousCycleCosts, previousCycleCosts.value?.usd == nil {
+            messages.append("上周期费用：" + (previousCycleCosts.error?.localizedDescription ?? "无法按美元汇总。"))
+        }
+        return messages
     }
 
     var hasData: Bool { costs.value != nil || usage.value != nil || spendLimit.value != nil }
@@ -109,12 +114,26 @@ struct OpenAIBudget: Equatable, Sendable {
         return "\(parts.month!)月\(parts.day!)日重置 · 剩余\(days)天"
     }
 
-    func summary(spent: Decimal) -> String {
+    struct Usage {
+        let spent: Decimal
+        let carryover: Decimal
+        var total: Decimal { spent + carryover }
+    }
+
+    func usage(for cycle: APIBillingSnapshot?) -> Usage? {
+        guard let spent = cycle?.costs.value?.usd, let previous = cycle?.previousCycleCosts?.value?.usd else { return nil }
+        return Usage(spent: spent, carryover: max(0, previous - amount))
+    }
+
+    func summary(_ usage: Usage) -> String {
         func money(_ value: Decimal) -> String {
             value.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
         }
+        let spent = usage.total
         let percent = (spent / amount * 100).formatted(.number.precision(.fractionLength(0...2)))
         let balance = spent > amount ? "超额 " + money(spent - amount) : "预计剩余 " + money(amount - spent)
-        return "\(balance) / \(money(amount))\n已用 \(money(spent)) · \(percent)%"
+        let summary = "\(balance) / \(money(amount))\n已用 \(money(spent)) · \(percent)%"
+        guard usage.carryover > 0 else { return summary }
+        return summary + "\n本期消费 \(money(usage.spent)) · 上期超额 \(money(usage.carryover))"
     }
 }

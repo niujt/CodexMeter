@@ -52,7 +52,76 @@ struct APIBillingTests {
         let last = OpenAIBudget(amount: 50, day: 31)
         #expect(last.interval(at: date("2028-02-29")).end == date("2028-03-31"))
         #expect(last.interval(at: date("2027-03-01")).start == date("2027-02-28"))
-        #expect(plan.summary(spent: 101).contains("超额 $1.00"))
+        #expect(plan.summary(.init(spent: 101, carryover: 0)).contains("超额 $1.00"))
+    }
+
+    @MainActor @Test func resetDeductsPreviousOverageOnlyOnce() async throws {
+        let reset = ISO8601DateFormatter().date(from: "2026-12-20T00:00:00Z")!
+        let previous = ISO8601DateFormatter().date(from: "2026-11-20T00:00:00Z")!
+        let client = OpenAIBillingClient(transport: { request in
+            let url = request.url!
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems ?? []
+            let start = items.first { $0.name == "start_time" }?.value
+            let end = items.first { $0.name == "end_time" }?.value
+            if start == String(Int(previous.timeIntervalSince1970)) {
+                #expect(url.path.hasSuffix("costs"))
+                #expect(end == String(Int(reset.timeIntervalSince1970)))
+                return (Self.page(Self.cost("104.80")), 200)
+            }
+            if url.path.hasSuffix("spend_limit") { return (Self.limit(), 200) }
+            if url.path.hasSuffix("costs") {
+                let current = start == String(Int(reset.timeIntervalSince1970))
+                let firstDay = end == String(Int(reset.timeIntervalSince1970) + 86400)
+                return (Self.page(Self.cost(current ? (firstDay ? "0" : "96.20") : "64.81")), 200)
+            }
+            return (Self.page(Self.usage()), 200)
+        })
+        let store = APIBillingStore(client: client, defaultBudget: .standard, readKey: { Self.key })
+        for _ in 0..<2 {
+            await store.refresh(force: true, now: reset)
+            let summary = try #require(APIAccountSummary(session: .openAI(store), now: reset).value)
+            #expect(summary.hasPrefix("预计剩余 $95.20 / $100.00"))
+            #expect(summary.contains("本期消费 $0.00 · 上期超额 $4.80"))
+            #expect(store.currentCycle(at: reset)?.costs.value?.usd == 0)
+            #expect(store.snapshot?.costs.value?.usd == Decimal(string: "64.81"))
+            #expect(store.snapshot?.previousCycleCosts == nil)
+        }
+        let nextDay = reset.addingTimeInterval(86400)
+        await store.refresh(now: nextDay)
+        let summary = try #require(APIAccountSummary(session: .openAI(store), now: nextDay).value)
+        #expect(summary.hasPrefix("超额 $1.00"))
+        #expect(summary.contains("已用 $101.00"))
+    }
+
+    @MainActor @Test(arguments: ["under", "exact", "failed", "nonUSD"])
+    func monthResetKeepsRawMonthAndRequiresValidPreviousCosts(_ mode: String) async throws {
+        let reset = ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z")!
+        let client = OpenAIBillingClient(transport: { request in
+            let url = request.url!
+            if url.path.hasSuffix("spend_limit") { return (Self.limit(), 200) }
+            if !url.path.hasSuffix("costs") { return (Self.page(Self.usage()), 200) }
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            if items?.first(where: { $0.name == "end_time" })?.value == String(Int(reset.timeIntervalSince1970)) {
+                if mode == "failed" { return (Data(), 503) }
+                if mode == "nonUSD" { return (Self.page(Self.cost("120", currency: "eur")), 200) }
+                return (Self.page(Self.cost(mode == "under" ? "70" : "100")), 200)
+            }
+            return (Self.page(Self.cost("2")), 200)
+        })
+        let store = APIBillingStore(client: client, defaultBudget: .init(amount: 100, day: 1), readKey: { Self.key })
+        await store.refresh(now: reset)
+        let summary = APIAccountSummary(session: .openAI(store), now: reset)
+        let value = try #require(summary.value)
+        #expect(store.snapshot?.estimatedBudgetRemaining == 98)
+        #expect(store.snapshot?.warnings.isEmpty == true)
+        #expect(value.contains("120 Token"))
+        if mode == "failed" || mode == "nonUSD" {
+            #expect(summary.note?.contains("上周期费用") == true)
+            #expect(value.hasPrefix("预计剩余暂不可用"))
+        } else {
+            #expect(value.hasPrefix("预计剩余 $98.00"))
+            #expect(!value.contains("上期超额"))
+        }
     }
 
     @MainActor @Test func cycleAndMonthStaySeparate() async throws {

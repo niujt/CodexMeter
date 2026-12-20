@@ -15,8 +15,10 @@ struct APIAccountSummary {
                 metric = "本周期 · UTC"
                 let cycle = store.currentCycle(at: now)
                 var lines = [String]()
-                if let spent = cycle?.costs.value?.usd {
-                    lines.append(budget.summary(spent: spent))
+                if let usage = budget.usage(for: cycle) {
+                    lines.append(budget.summary(usage))
+                } else if cycle?.previousCycleCosts != nil {
+                    lines.append("预计剩余暂不可用")
                 }
                 if let usage = cycle?.usage.value {
                     lines.append((Decimal(usage.input) + Decimal(usage.output)).formatted() + " Token")
