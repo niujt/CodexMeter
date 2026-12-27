@@ -239,6 +239,12 @@ struct WidgetRefreshTests {
 
     private typealias Recovery = WidgetExtensionRecovery
 
+    @Test func appOnlyRestartDoesNotScheduleExtensionRecovery() {
+        #expect(Recovery.shouldRecoverOnLaunch(arguments: ["CodexMeter"]))
+        #expect(!Recovery.shouldRecoverOnLaunch(arguments: ["CodexMeter", "--keep-running-widget"]))
+        #expect(Recovery.shouldRecoverOnLaunch(arguments: ["CodexMeter", "--keep-running-widget-extra"]))
+    }
+
     private func installation(path: String = "/synthetic/Widget", hash: UInt8 = 1) -> Recovery.Installation {
         .init(path: path, code: .init(identifier: "test.widget", teamID: "TESTTEAM", hash: Data([hash])))
     }

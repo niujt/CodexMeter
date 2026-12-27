@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { useApiAccounts, money, count, type ApiStatus } from "./apiAccounts";
+import { importedKey, useApiAccounts, money, count, type ApiStatus } from "./apiAccounts";
 const status = (configured = true): ApiStatus => ({configured, snapshot: null, busy: false, error: null});
 describe("独立 API 账户", () => {
   it("saves separate providers without putting keys in state", async () => {
@@ -47,5 +47,18 @@ describe("独立 API 账户", () => {
     expect(money("NaN")).toBe("—"); expect(money("0", "CNY")).toContain("0.00");
     expect(money("0.12345678", "USD")).toContain("0.12345678");
     expect(count("9007199254740993")).toBe("9,007,199,254,740,993");
+  });
+});
+
+describe("API key import preview", () => {
+  const read = (value: string) => importedKey(new TextEncoder().encode(value).buffer as ArrayBuffer);
+  it("extracts one key without persisting or retaining the file", () => {
+    const key = "sk-synthetic-demo-0000";
+    expect(read('ADMIN_KEY="' + key + '"\n')).toBe(key);
+    expect(() => read(key + " " + key)).toThrow();
+    expect(() => read("sk-too-short")).toThrow();
+    expect(() => read("sk-" + "a".repeat(2046))).toThrow();
+    expect(() => read(" ".repeat(16384) + key)).toThrow();
+    expect(() => importedKey(new Uint8Array([0xff, 0xfe]).buffer)).toThrow();
   });
 });

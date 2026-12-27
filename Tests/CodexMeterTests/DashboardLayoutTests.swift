@@ -104,6 +104,7 @@ struct DashboardLayoutTests {
                 let view = AnalyticsDashboardView(store: store, section: item.0, accounts: accounts)
                     .defaultAppStorage(fixture.defaults)
                 try await render(view, name: "page-\(index + 1)", size: .init(width: 980, height: 640), dark: dark)
+                try await render(view, name: "wide-page-\(index + 1)", size: .init(width: 1080, height: 740), dark: dark)
             }
             let historyState = DashboardViewState()
             historyState.synchronizeHistoryContext(store.context?.id)

@@ -32,13 +32,6 @@ struct HistoryRecordsView: View {
                     Label("没有符合条件的本地记录", systemImage: "clock.badge.questionmark")
                 } description: {
                     Text("当前可浏览最近 30 天内已写入 Token 计数的会话记录。")
-                } actions: {
-                    if viewState.historyModel != nil || viewState.historyProject != nil {
-                        Button("清除筛选") {
-                            viewState.historyModel = nil
-                            viewState.historyProject = nil
-                        }
-                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 380)
             } else {
@@ -85,6 +78,12 @@ struct HistoryRecordsView: View {
                     Text(project.title).truncationMode(.middle).tag(Optional(project.id))
                 }
             }.frame(maxWidth: 190)
+            if viewState.historyHasFilters {
+                Button("清除筛选", systemImage: "xmark.circle", action: viewState.clearHistoryFilters)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("清除筛选并恢复近 30 天全部记录")
+            }
             Spacer(minLength: 0)
             Text("\(history.rowCount) 条 · \(UsageFormatters.tokens(history.total)) Token")
                 .foregroundStyle(DashboardPalette.secondaryInk)

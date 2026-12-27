@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted } from "vue";
+import { ref, computed, reactive, watch, onMounted, nextTick } from "vue";
 import { useAppUpdater } from "../updater";
 import Modal from "./Modal.vue";
 import ApiSettings from "./ApiSettings.vue";
@@ -14,7 +14,14 @@ onMounted(() => { void updater.loadVersion(); });
 function close() { if (!updater.state.installing) emit('close'); }
 const tab = ref(props.initialTab ?? "通用"),
   pending = ref(false),
+  saveError = ref(""),
+  settingsTabs = ref<HTMLElement>(),
   message = ref("");
+watch(tab, async () => {
+  message.value = "";
+  await nextTick();
+  settingsTabs.value?.closest(".modal")?.scrollTo({ top: 0 });
+});
 const draft = reactive<Preferences>(
   JSON.parse(JSON.stringify(props.desktop.state.preferences)),
 );
@@ -33,6 +40,7 @@ async function save() {
   queued = true;
   if (pending.value) return;
   pending.value = true;
+  saveError.value = "";
   try {
     while (queued) {
       queued = false;
@@ -42,14 +50,27 @@ async function save() {
       });
     }
   } catch (error) {
-    message.value = String(error);
+    queued = false;
+    saveError.value = "设置未保存，已恢复上次的值。" + String(error);
   } finally {
+    const saved = props.desktop.state.preferences;
+    Object.assign(draft, { ...saved, followedPaths: [...saved.followedPaths] });
     pending.value = false;
   }
 }
 async function set<K extends keyof Preferences>(key: K, value: Preferences[K]) {
   draft[key] = value;
   await save();
+}
+function chooseRetention(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const hours = Number(select.value);
+  if (hours === 0 && draft.retentionHours !== 0 &&
+      !window.confirm("停止保存权限提醒？当前目录已保存的提醒历史可能被清除，Codex 会话不受影响。")) {
+    select.value = String(draft.retentionHours);
+    return;
+  }
+  void set("retentionHours", hours);
 }
 async function hook(remove = false) {
   if (
@@ -58,10 +79,12 @@ async function hook(remove = false) {
   )
     return;
   try {
-    message.value = remove
-      ? "Hook 已卸载"
-      : await props.desktop.command<string>("install_permission_hook");
-    if (remove) await props.desktop.command("uninstall_permission_hook");
+    if (remove) {
+      await props.desktop.command("uninstall_permission_hook");
+      message.value = "Hook 已卸载";
+    } else {
+      message.value = await props.desktop.command<string>("install_permission_hook");
+    }
     await props.desktop.bootstrap();
   } catch (error) {
     message.value = String(error);
@@ -82,23 +105,27 @@ async function clear() {
       id: null,
       status: "clear",
     });
+    message.value = "本机权限提醒历史已清除。";
   } catch (error) {
     message.value = String(error);
   }
 }
 </script>
 <template>
-  <Modal title="设置" @close="close"
-    ><div class="segments settings-tabs">
+  <Modal title="设置" :locked="updater.state.installing" @close="close">
+    <div ref="settingsTabs" class="segments settings-tabs">
       <button
         v-for="name in ['通用', '提醒', 'API', '关于']"
         :key="name"
         :class="{ active: tab === name }"
+        :aria-pressed="tab === name"
+        :disabled="updater.state.installing"
         @click="tab = name"
       >
         {{ name }}
       </button>
     </div>
+    <p v-if="updater.state.installing" class="notice" role="status">正在更新，完成前暂时无法关闭设置。</p>
     <template v-if="tab === '通用'"
       ><h3>本地数据</h3>
       <div class="settings-group">
@@ -148,6 +175,7 @@ async function clear() {
             ]"
             :key="mode[0]"
             :class="{ active: draft.appearance === mode[0] }"
+            :aria-pressed="draft.appearance === mode[0]"
             @click="set('appearance', mode[0] as Preferences['appearance'])"
           >
             {{ mode[1] }}
@@ -205,8 +233,8 @@ async function clear() {
           />额度与预测风险通知</label
         >
         <div class="setting-line">
-          <label>提醒阈值</label
-          ><select v-model.number="draft.lowRateThreshold" @change="save">
+          <label for="low-rate-threshold">提醒阈值</label
+          ><select id="low-rate-threshold" v-model.number="draft.lowRateThreshold" @change="save">
             <option v-for="n in [5, 10, 20, 30, 50]" :key="n" :value="n">
               剩余 {{ n }}% 以下
             </option>
@@ -255,8 +283,8 @@ async function clear() {
           />在通知中显示项目和操作类型</label
         >
         <div class="setting-line">
-          <label>最近记录保留</label
-          ><select v-model.number="draft.retentionHours" @change="save">
+          <label for="retention-hours">最近记录保留</label
+          ><select id="retention-hours" :value="draft.retentionHours" @change="chooseRetention">
             <option :value="1">1 小时</option>
             <option :value="24">24 小时</option>
             <option :value="72">3 天</option>
@@ -268,12 +296,16 @@ async function clear() {
           继续处理，本应用不会自动允许或拒绝。安装后需在 Codex /hooks
           中检查并信任。
         </p>
+        <p v-if="!draft.directory" class="muted">请先在通用设置中选择 Codex 主目录，再管理 Hook。</p>
         <div class="actions wrap">
-          <button @click="hook()">安装或修复 Hook</button
-          ><button @click="test">发送测试提醒</button
-          ><button @click="hook(true)">卸载 Hook</button
-          ><button @click="clear">清除提醒历史</button>
+          <button @click="hook()" :disabled="!draft.directory">安装或修复 Hook</button>
+          <button @click="test">发送测试提醒</button>
         </div>
+        <div class="actions wrap maintenance">
+          <button class="danger" :disabled="!draft.directory" @click="hook(true)">卸载 Hook</button>
+          <button class="danger" @click="clear">清除提醒历史</button>
+        </div>
+        <p v-if="message" class="notice" role="status">{{ message }}</p>
       </div>
     </template>
     <ApiSettings v-else-if="tab === 'API'" :accounts="accounts" :initial-provider="initialProvider" @saved="emit('apiSaved', $event)" />
@@ -287,7 +319,6 @@ async function clear() {
         <p class="muted">检查新版本，按本机架构下载安装。安装时应用会退出，由安装程序完成更新。</p>
         <button @click="updater.checkUpdate" :disabled="updater.state.checking || updater.state.installing">{{ updater.state.checking ? '正在检查…' : '检查更新' }}</button>
         <template v-if="updater.state.update">
-          <p>可更新至 v{{ updater.state.update.version }}</p>
           <p class="selectable" style="white-space: pre-wrap">{{ updater.state.update.notes }}</p>
           <button class="primary" @click="updater.installUpdate" :disabled="updater.state.installing">{{ updater.state.installing ? '正在更新…' : '下载并安装更新' }}</button>
         </template>
@@ -296,7 +327,9 @@ async function clear() {
         <p v-if="updater.state.error" class="notice" role="alert">{{ updater.state.error }}</p>
       </div>
     </div>
-    <p v-if="message" class="notice" role="status">{{ message }}</p>
-    <p v-if="pending" class="muted" role="status">正在保存设置…</p></Modal
-  >
+    <div v-if="saveError || pending" class="save-feedback">
+      <div v-if="saveError" class="notice" role="alert">{{ saveError }}</div>
+      <div v-else class="muted" role="status">正在保存设置…</div>
+    </div>
+  </Modal>
 </template>

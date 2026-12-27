@@ -70,8 +70,15 @@ enum WidgetExtensionRecovery {
     @MainActor private static let coordinator = Coordinator(
         worker: { perform($0) }, reload: { reloadTimelines(after: $0) })
 
+    // A local app-only restart can leave the running extension to WidgetKit.
+    // This choice applies to the current launch only and never changes defaults.
+    static func shouldRecoverOnLaunch(arguments: [String]) -> Bool {
+        !arguments.contains("--keep-running-widget")
+    }
+
     @MainActor
     static func recoverAfterUpdate() {
+        guard shouldRecoverOnLaunch(arguments: ProcessInfo.processInfo.arguments) else { return }
         coordinator.submit(.launch)
     }
 

@@ -11,6 +11,7 @@ struct DashboardContent: View {
     var retry: (() -> Void)? = nil
     var showAPIAccount: ((UUID) -> Void)? = nil
     var accounts: APIAccountStore = .shared
+    var navigate: ((String) -> Void)? = nil
 
     private var rate: RateWindow? { snapshot.currentSevenDayRate() }
     private var health: QuotaHealth {
@@ -33,56 +34,75 @@ struct DashboardContent: View {
                 recoveryPanel
             }
 
-            DashboardPanel {
-                HStack(alignment: .center, spacing: 24) {
+            if snapshot.fileCount > 0 {
+                usageOverview
+            } else if snapshot.sevenDayRate != nil || snapshot.skydiveQuota != nil || snapshot.sparkRate != nil {
+                DashboardPanel {
                     QuotaSummary(snapshot: snapshot, quotaMessage: quotaMessage, velocity: measuredVelocity)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack(alignment: .top, spacing: 24) {
-                            SummaryMetric(
-                                title: "本机今日 Token", value: UsageFormatters.tokens(snapshot.today.total),
-                                detail: "输入 \(UsageFormatters.tokens(snapshot.today.input)) · 输出 \(UsageFormatters.tokens(snapshot.today.output))"
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            SummaryMetric(
-                                title: "本机近 7 天 Token", value: UsageFormatters.tokens(snapshot.lastSevenDays.total),
-                                detail: "所选目录累计"
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        FlatDivider()
-                        ReplySpeedView(samples: snapshot.replySpeedSamples, layout: .row,
-                                       secondaryInk: DashboardPalette.secondaryInk)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-
-            DashboardPanel { UsageTrendCard(snapshot: snapshot) }
-            DashboardPanel {
-                TokenUsageBreakdownView(usage: breakdownUsage, title: "Token 构成", selectedRange: $tokenRange)
+            } else if isRefreshing {
+                ProgressView("正在读取本机用量…")
+                    .frame(maxWidth: .infinity, minHeight: 160)
             }
             if let showAPIAccount {
                 APIOverview(accounts: accounts, showDetails: showAPIAccount)
             }
-            DashboardPanel { DeviceUsageSummary(snapshot: snapshot) }
-
-            HStack(alignment: .top, spacing: 20) {
-                DashboardPanel {
-                    ModelCard(models: snapshot.topModels, weeklyTotal: snapshot.lastSevenDays.total)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                }
-                DashboardPanel {
-                    ProjectCard(projects: snapshot.topProjects, total: snapshot.lastSevenDays.total)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                }
+            if snapshot.fileCount > 0 {
+                usageDetails
             }
-            .fixedSize(horizontal: false, vertical: true)
-
-            MetricsCard(snapshot: snapshot)
-                .padding(.horizontal, 4)
         }
+    }
+
+    @ViewBuilder private var usageOverview: some View {
+        DashboardPanel {
+            HStack(alignment: .center, spacing: 24) {
+                QuotaSummary(snapshot: snapshot, quotaMessage: quotaMessage, velocity: measuredVelocity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 24) {
+                        SummaryMetric(
+                            title: "本机今日 Token", value: UsageFormatters.tokens(snapshot.today.total),
+                            detail: "输入 \(UsageFormatters.tokens(snapshot.today.input)) · 输出 \(UsageFormatters.tokens(snapshot.today.output))"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        SummaryMetric(
+                            title: "本机近 7 天 Token", value: UsageFormatters.tokens(snapshot.lastSevenDays.total),
+                            detail: "所选目录累计"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    FlatDivider()
+                    ReplySpeedView(samples: snapshot.replySpeedSamples, layout: .row,
+                                   secondaryInk: DashboardPalette.secondaryInk)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+
+        DashboardPanel { UsageTrendCard(snapshot: snapshot, navigate: navigate) }
+        DashboardPanel {
+            TokenUsageBreakdownView(usage: breakdownUsage, title: "Token 构成", selectedRange: $tokenRange)
+        }
+    }
+
+    @ViewBuilder private var usageDetails: some View {
+        DashboardPanel { DeviceUsageSummary(snapshot: snapshot) }
+
+        HStack(alignment: .top, spacing: 20) {
+            DashboardPanel {
+                ModelCard(models: snapshot.topModels, weeklyTotal: snapshot.lastSevenDays.total, navigate: navigate)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+            }
+            DashboardPanel {
+                ProjectCard(projects: snapshot.topProjects, total: snapshot.lastSevenDays.total, navigate: navigate)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+
+        MetricsCard(snapshot: snapshot)
+            .padding(.horizontal, 4)
     }
 
     private var headerDetail: String {
@@ -101,10 +121,15 @@ struct DashboardContent: View {
                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                if errorMessage != nil && snapshot.fileCount > 0 {
+                    Label("下方为上次读取的统计，恢复访问后请重试。", systemImage: "clock")
+                        .font(.callout).foregroundStyle(DashboardPalette.secondaryInk)
+                }
                 HStack(spacing: 10) {
                     Button(snapshot.dataPath.isEmpty ? "选择 Codex 数据目录…" : "重新选择目录…", action: chooseFolder)
-                        .buttonStyle(.bordered)
-                    if let retry {
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isRefreshing)
+                    if let retry, !snapshot.dataPath.isEmpty {
                         Button(isRefreshing ? "正在读取…" : "重试读取", action: retry)
                             .buttonStyle(.bordered)
                             .disabled(isRefreshing)
@@ -219,7 +244,8 @@ private struct QuotaSummary: View {
                         } else if case let .estimated(hours, _) = runway {
                             Text("预计可用 \(RunwayProjection.days(hours))")
                                 .font(.title3.weight(.semibold)).monospacedDigit()
-                                .help("按每天使用 10 小时估算")
+                            Text(UsageFormatters.forecastDayHint)
+                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         } else {
                             Text(runway.summary).font(.headline)
                         }
@@ -254,13 +280,14 @@ private struct QuotaSummary: View {
 
 private struct UsageTrendCard: View {
     let snapshot: UsageSnapshot
+    let navigate: ((String) -> Void)?
     @AppStorage(TrendChartStyle.preferenceKey) private var chartStyle = TrendChartStyle.bars.rawValue
     private var days: [DailyUsage] { snapshot.dailyUsage.sorted { $0.date < $1.date }.suffix(7) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("使用趋势").font(.headline)
+                DashboardSectionLink(title: "使用趋势", page: "使用趋势", navigate: navigate)
                 Spacer()
                 TrendChartPicker(selection: $chartStyle)
                 Text("近 7 天 · Token").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -278,13 +305,38 @@ private struct UsageTrendCard: View {
     }
 }
 
+private struct DashboardSectionLink: View {
+    let title: String
+    let page: String
+    let navigate: ((String) -> Void)?
+
+    var body: some View {
+        if let navigate {
+            Button { navigate(page) } label: {
+                HStack(spacing: 6) {
+                    Text(title).font(.headline)
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                        .foregroundStyle(DashboardPalette.secondaryInk)
+                }
+                .frame(minHeight: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("查看\(page) · 近 7 天")
+            .accessibilityLabel("查看\(page)")
+        } else {
+            Text(title).font(.headline)
+        }
+    }
+}
+
 private struct ModelCard: View {
     let models: [ModelUsage]
     let weeklyTotal: Int
+    let navigate: ((String) -> Void)?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("模型与效率").font(.headline)
+                DashboardSectionLink(title: "模型与效率", page: "模型与效率", navigate: navigate)
                 Spacer()
                 Text("近 7 天").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
@@ -292,7 +344,7 @@ private struct ModelCard: View {
             ForEach(models.prefix(3), id: \.name) { model in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text(model.name).lineLimit(1)
+                        Text(model.name).lineLimit(1).truncationMode(.middle).help(model.name)
                         Spacer()
                         Text(UsageFormatters.tokens(model.tokens)).monospacedDigit()
                     }.font(.callout)
@@ -320,10 +372,11 @@ private struct MetricsCard: View {
 private struct ProjectCard: View {
     let projects: [ProjectUsage]
     let total: Int
+    let navigate: ((String) -> Void)?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("活跃项目").font(.headline)
+                DashboardSectionLink(title: "活跃项目", page: "项目与用量", navigate: navigate)
                 Spacer()
                 Text("近 7 天").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
@@ -331,7 +384,7 @@ private struct ProjectCard: View {
             ForEach(projects.prefix(4), id: \.path) { item in
                 HStack(spacing: 8) {
                     Image(systemName: "folder").foregroundStyle(DashboardPalette.secondaryInk)
-                    Text(item.name).lineLimit(1)
+                    Text(item.name).lineLimit(1).truncationMode(.middle).help(item.path)
                     Spacer()
                     Text("\(Int(Double(item.tokens) / Double(max(1, total)) * 100))%")
                         .monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)

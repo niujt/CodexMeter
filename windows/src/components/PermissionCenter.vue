@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, nextTick } from "vue";
 import { Bell, Check, Terminal, ShieldCheck } from "@lucide/vue";
 import type { DesktopClient } from "../desktop";
 import { projectName } from "../types";
@@ -11,6 +11,17 @@ const unread = computed(
       (e) => e.status === "new" && e.attention !== "info",
     ).length,
 );
+const root = ref<HTMLElement>();
+const showAll = ref(false);
+const limit = 10;
+const hasNew = computed(() => state.permissions.some(e => e.status === "new"));
+async function reveal() {
+  showAll.value = true;
+  await nextTick();
+  root.value?.focus({ preventScroll: true });
+  root.value?.scrollIntoView({ block: "start" });
+}
+defineExpose({ reveal });
 async function mark(id: string | null, status: string) {
   try {
     await props.desktop.command("mark_permissions", { id, status });
@@ -27,12 +38,12 @@ async function open() {
 }
 </script>
 <template>
-  <section class="flat">
+  <section ref="root" tabindex="-1" class="flat permission-center" aria-label="权限请求">
     <div class="section-heading">
       <h2><Bell :size="15" />权限请求 · 需要关注 {{ unread }}</h2>
       <div class="actions">
         <button @click="open"><Terminal :size="14" />打开 Codex</button
-        ><button @click="mark(null, 'seen')" :disabled="!unread">
+        ><button @click="mark(null, 'seen')" :disabled="!hasNew" title="标记全部未读请求，包括未展开的记录，不会授权">
           <Check :size="14" />全部已读
         </button>
       </div>
@@ -42,7 +53,7 @@ async function open() {
       继续处理，本应用不会自动允许或拒绝。
     </p>
     <div
-      v-for="event in state.permissions.slice(0, 10)"
+      v-for="event in showAll ? state.permissions : state.permissions.slice(0, limit)"
       :key="event.eventId"
       class="permission-row"
     >
@@ -77,5 +88,9 @@ async function open() {
         已读
       </button>
     </div>
+    <button v-if="state.permissions.length > limit" @click="showAll = !showAll" :aria-expanded="showAll">
+      {{ showAll ? '收起' : '查看全部 ' + state.permissions.length + ' 条记录' }}
+    </button>
+    <p v-if="state.permissions.length" class="muted">全部已读会标记所有未读记录，不会批准或拒绝权限申请。</p>
   </section>
 </template>

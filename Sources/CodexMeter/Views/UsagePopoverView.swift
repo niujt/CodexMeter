@@ -30,9 +30,12 @@ struct UsagePopoverView: View {
                     GrokBuildView(store: store)
                     Divider()
                     HStack {
-                        Button("打开仪表盘") { openDashboard() }
+                        Button("打开详情") { openDashboard() }
                         Spacer()
-                        Button("退出") { NSApplication.shared.terminate(nil) }
+                        Menu("更多", systemImage: "ellipsis.circle") {
+                            Button("退出 Codex Health") { NSApplication.shared.terminate(nil) }
+                        }
+                        .labelStyle(.iconOnly).fixedSize().help("更多操作")
                     }
                 }.padding(16).frame(width: 320)
             } else if compact {
@@ -257,7 +260,7 @@ private struct HealthMenuPopover: View {
 
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 Menu {
                     Button("切换到 Grok Build") { store.selectGrok(true) }
@@ -319,7 +322,7 @@ private struct HealthMenuPopover: View {
             if permissionStore.newCount > 0 || showPermissionHistory {
                 FlatDivider()
                 DisclosureGroup(isExpanded: $permissionsExpanded) {
-                    PermissionCenterView(store: permissionStore)
+                    PermissionCenterView(store: permissionStore, showsHeader: false)
                         .padding(.top, 8)
                 } label: {
                     Label(permissionStore.newCount > 0 ? "\(permissionStore.newCount) 条请求需要关注" : "权限请求记录",
@@ -392,9 +395,10 @@ private struct HealthMenuPopover: View {
                     showPermissionHistory = true
                     permissionsExpanded = true
                 }
+                Divider()
                 Button("重新读取全部记录") {
                     Task { await store.refresh(force: true, userInitiated: true) }
-                }.disabled(store.isRefreshing)
+                }.disabled(store.isRefreshing || store.context == nil)
                 Divider()
                 Button("退出") { NSApplication.shared.terminate(nil) }
             } label: {

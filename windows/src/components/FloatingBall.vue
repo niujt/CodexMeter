@@ -38,17 +38,18 @@ async function move(event: PointerEvent) {
   origin = null;
   try {
     await getCurrentWindow().startDragging();
-  } catch {
+  } catch (error) {
+    desktop.fail(error);
+  } finally {
     dragging = false;
   }
 }
 async function show() {
-  if (!dragging)
-    try {
-      await desktop.command("show_dashboard");
-    } catch (error) {
-      desktop.fail(error);
-    }
+  try {
+    await desktop.command("show_dashboard");
+  } catch (error) {
+    desktop.fail(error);
+  }
 }
 async function hide() {
   try {
@@ -88,15 +89,16 @@ onUnmounted(() => {
       class="quota-ball"
       :style="{ '--quota': `${remaining ?? 0}%` }"
       :aria-label="`7 天剩余额度 ${remaining === null ? '暂无数据' : remaining + '%'}${quota.stale && remaining !== null ? '，上次记录' : ''}，双击打开健康报告`"
-      :title="`${quota.label}${quota.stale && remaining !== null ? ` · 上次剩余 ${remaining}%` : ''} · 双击打开健康报告 · 拖动调整位置`"
+      :title="`${remaining === null ? '等待额度采样' : quota.label}${quota.stale && remaining !== null ? ` · 上次剩余 ${remaining}%` : ''} · 双击打开健康报告 · 拖动调整位置`"
       @pointerdown="down"
       @pointermove="move"
       @pointerup="origin = null"
+      @pointercancel="origin = null"
       @dblclick="show"
-      @keydown.enter="show"
+      @click="$event.detail === 0 && show()"
     >
       <strong>{{ remaining === null ? "—" : remaining + "%" }}</strong
-      ><span>{{ quota.stale ? '旧采样' : '本地采样' }}</span>
+      ><span>{{ remaining === null ? '待采样' : quota.stale ? '旧采样' : '7 天剩余' }}</span>
     </button>
     <section
       v-else
@@ -104,6 +106,7 @@ onUnmounted(() => {
       @pointerdown="down"
       @pointermove="move"
       @pointerup="origin = null"
+      @pointercancel="origin = null"
       @dblclick="show"
     >
       <div class="summary-heading">
@@ -113,18 +116,18 @@ onUnmounted(() => {
           height="28"
           alt="Codex Health"
         /><b>Codex Health</b
-        ><button @pointerdown.stop @click="hide" aria-label="关闭悬浮摘要">
+        ><button @pointerdown.stop @dblclick.stop @click.stop="hide" aria-label="关闭悬浮摘要">
           <X :size="14" />
         </button>
       </div>
       <div class="summary-metrics">
         <div>
           <small>今日用量</small
-          ><b>{{ tokens(state.snapshot?.today.total ?? 0) }}</b>
+          ><b>{{ state.snapshot ? tokens(state.snapshot.today.total) : "—" }}</b>
         </div>
         <div>
           <small>近 7 天</small
-          ><b>{{ tokens(state.snapshot?.lastSevenDays.total ?? 0) }}</b>
+          ><b>{{ state.snapshot ? tokens(state.snapshot.lastSevenDays.total) : "—" }}</b>
         </div>
       </div>
       <div class="summary-quota">
@@ -146,11 +149,13 @@ onUnmounted(() => {
           : "等待上下文样本"
       }}</small>
       <div class="summary-footer">
-        <small>低功耗共享刷新</small
+        <button class="show-main" @pointerdown.stop @dblclick.stop @click.stop="show"
+                title="打开健康报告">{{ state.busy ? "正在刷新…" : !state.preferences.directory ? "打开主窗口选择目录" : "打开健康报告" }}</button
         ><button
           @pointerdown.stop
-          @click="desktop.refresh()"
-          :disabled="state.busy"
+          @dblclick.stop
+          @click.stop="desktop.refresh()"
+          :disabled="state.busy || !state.preferences.directory"
           aria-label="刷新摘要"
         >
           <RefreshCw :size="14" />
@@ -279,14 +284,23 @@ html.floating-window #app {
 .summary-heading button,
 .summary-footer button {
   border: 0;
-  padding: 3px;
+  padding: 4px;
+  min-width: 28px;
+  min-height: 28px;
   background: transparent;
+}
+.floating-summary button:hover {
+  background: var(--hover);
+}
+.summary-footer .show-main {
+  color: var(--muted);
+  font-size: 11px;
 }
 .summary-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
-  padding: 15px 0 12px;
+  padding: 11px 0 9px;
   border-bottom: 1px solid var(--line);
 }
 .summary-metrics > div {
@@ -310,7 +324,7 @@ html.floating-window #app {
 }
 .floating-summary > small {
   display: block;
-  margin-top: 10px;
+  margin-top: 7px;
 }
 .summary-footer {
   margin-top: 8px;

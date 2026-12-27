@@ -49,10 +49,12 @@ struct APIBillingView: View {
                     Spacer()
                     Button("设置密钥", systemImage: "key") { openAPISettings() }
                 }
-                Button("刷新 API", systemImage: "arrow.clockwise") {
+                Button(isActive || onActivate == nil ? "刷新 API" : "刷新并显示", systemImage: "arrow.clockwise") {
                     onActivate?()
                     Task { await billing.refresh(force: true) }
-                }.disabled(!billing.hasCredential || billing.isRefreshing)
+                }
+                .disabled(!billing.hasCredential || billing.isRefreshing)
+                .help(isActive || onActivate == nil ? "刷新 API" : "立即查询并在菜单栏显示此账户")
             }
 
             if billing.isRefreshing { ProgressView("正在查询官方 API…").controlSize(.small) }
@@ -195,24 +197,26 @@ private struct OpenAIBudgetPanel: View {
         DashboardPanel {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("周期预算").font(.headline)
+                    Text("本地周期预算").font(.headline)
                     Spacer()
                     if let budget = billing.budget, let budgetUsage, budgetUsage.total > budget.amount {
                         StatusTip(text: "超出预算", icon: "exclamationmark.triangle.fill", color: DashboardPalette.quotaColor(.red))
                     }
                 }
                 HStack {
-                    Text("额度 (USD)")
+                    Text("预算 (USD)")
                     TextField("100", text: $amount).frame(width: 92)
                     Picker("每月重置日", selection: $day) {
                         ForEach(1...31, id: \.self) { Text("\($0) 日").tag($0) }
                     }.fixedSize()
-                    Button("应用") {
+                    Button("应用预算") {
                         guard let draft else { return }
                         billing.setBudget(draft)
                         Task { await billing.refresh() }
                     }.disabled(draft == nil || draft == billing.budget)
                 }
+                Text("仅用于本机估算，按 UTC 结算。不会更改服务商的组织月度上限。")
+                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                 if draft == nil { Text("请输入正数，最多两位小数。").foregroundStyle(DashboardPalette.quotaColor(.yellow)) }
                 if let budget = billing.budget {
                     FlatDivider()

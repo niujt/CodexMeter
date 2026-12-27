@@ -182,6 +182,12 @@ struct TokenUsageBreakdownView: View {
 
 struct DashboardSidebar: View {
     @Binding var selection: String?
+    var showsTitles = false
+    var toggleTitles: (() -> Void)?
+    static let railWidth: CGFloat = 72
+    static let expandedWidth: CGFloat = 168
+    // Preserve the same 908 pt of usable content as the minimum 980 pt window.
+    static func canExpand(in width: CGFloat) -> Bool { width >= 980 - railWidth + expandedWidth }
     static let items: [(String, String)] = [
         ("健康报告", "house"),
         ("任务监控", "list.bullet.rectangle"),
@@ -198,16 +204,23 @@ struct DashboardSidebar: View {
         VStack(spacing: 5) {
             ForEach(Array(Self.items.enumerated()), id: \.element.0) { index, item in
                 if index == 2 || index == 7 {
-                    FlatDivider().frame(width: 26).padding(.vertical, 7)
+                    FlatDivider().frame(width: showsTitles ? 134 : 26).padding(.vertical, 7)
                 }
                 let selected = selection == item.0
                 Button { selection = item.0 } label: {
-                    Label(item.0, systemImage: item.1)
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 17, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.secondaryInk)
-                        .frame(width: 42, height: 40)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 10) {
+                        Image(systemName: item.1)
+                            .font(.system(size: 16, weight: selected ? .semibold : .medium))
+                            .frame(width: 21)
+                        if showsTitles {
+                            Text(item.0).font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, showsTitles ? 10 : 0)
+                    .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.ink)
+                    .frame(width: showsTitles ? 146 : 42, height: 40, alignment: showsTitles ? .leading : .center)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(DashboardNavigationButtonStyle(selected: selected))
                 .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
@@ -215,8 +228,24 @@ struct DashboardSidebar: View {
                 .accessibilityLabel(item.0)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
+            if let toggleTitles {
+                Spacer(minLength: 12)
+                Button(action: toggleTitles) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sidebar.left").frame(width: 21)
+                        if showsTitles { Text("收起侧栏").font(.callout) }
+                    }
+                    .padding(.horizontal, showsTitles ? 10 : 0)
+                    .frame(width: showsTitles ? 146 : 42, height: 34, alignment: showsTitles ? .leading : .center)
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(DashboardPalette.secondaryInk)
+                .buttonStyle(DashboardNavigationButtonStyle(selected: false))
+                .accessibilityLabel(showsTitles ? "收起侧栏" : "展开侧栏")
+                .help(showsTitles ? "只显示导航图标" : "显示页面名称")
+            }
         }
-        .frame(width: 72)
+        .frame(width: showsTitles ? Self.expandedWidth : Self.railWidth)
         .padding(.vertical, 22)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(DashboardPalette.surface)

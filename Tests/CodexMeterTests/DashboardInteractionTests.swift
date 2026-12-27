@@ -11,6 +11,70 @@ struct DashboardInteractionTests {
         return calendar
     }
 
+    @Test @MainActor func sidebarPreservesCompactContentWidth() {
+        #expect(!DashboardSidebar.canExpand(in: 980))
+        #expect(!DashboardSidebar.canExpand(in: 1075))
+        #expect(DashboardSidebar.canExpand(in: 1076))
+        #expect(DashboardSidebar.canExpand(in: 1280))
+        #expect(DashboardSidebar.items.count == 9)
+    }
+
+    @Test func taskFiltersShareTheMonitorsWarningThreshold() {
+        let now = Date.now
+        let tasks = [
+            MonitoredTask(id: "busy", project: "A", phase: .running, lastActivity: now.addingTimeInterval(-599)),
+            MonitoredTask(id: "stalled", project: "A", phase: .tool, lastActivity: now.addingTimeInterval(-600)),
+            MonitoredTask(id: "input", project: "B", phase: .waiting, lastActivity: now.addingTimeInterval(-3600)),
+            MonitoredTask(id: "done", project: "B", phase: .completed, lastActivity: now),
+            MonitoredTask(id: "errors", project: "C", phase: .stopped, lastActivity: now, repeatedError: true),
+            MonitoredTask(id: "failed", project: "C", phase: .failed, lastActivity: now)
+        ]
+        func ids(_ filter: TaskMonitorFilter) -> [String] {
+            tasks.filter { filter.includes($0, at: now) }.map(\.id)
+        }
+        #expect(ids(.all) == tasks.map(\.id))
+        #expect(ids(.active) == ["busy", "stalled", "input"])
+        #expect(ids(.attention) == ["stalled", "errors", "failed"])
+    }
+
+    @Test func modelSortPreservesTiesAndDistinguishesZeroFromMissing() {
+        let a = ModelUsage(name: "A", tokens: 3, requests: 0, averageTurnSeconds: nil, cacheHitRate: 0)
+        let b = ModelUsage(name: "B", tokens: 1, requests: 2, averageTurnSeconds: 10, cacheHitRate: nil)
+        let c = ModelUsage(name: "C", tokens: 1, requests: 1, averageTurnSeconds: 14, cacheHitRate: 0.8)
+        #expect(ModelRanking.tokens.ordered([b, c, a]) == [a, b, c])
+        #expect(ModelRanking.requests.ordered([a, b, c]) == [b, c, a])
+        #expect(ModelRanking.duration.ordered([a, b, c]) == [c, b, a])
+        #expect(ModelRanking.cache.ordered([a, b, c]) == [c, a, b])
+    }
+
+    @Test @MainActor func restoringFollowedDirectoryPreservesSortAndDoesNotDuplicateIt() throws {
+        let defaults = try #require(UserDefaults(suiteName: "CodexMeterTests.Followed." + UUID().uuidString))
+        let paths = ProjectPathStore(defaults: defaults)
+        paths.follow("/example/B")
+        paths.follow("/example/A")
+        paths.remove("/example/A")
+        #expect(paths.followedPaths == ["/example/B"])
+        paths.follow("/example/A")
+        paths.follow("/example/A")
+        #expect(ProjectPathStore(defaults: defaults).followedPaths == ["/example/A", "/example/B"])
+    }
+
+    @Test @MainActor func historyResetRestoresDefaultsWithoutChangingProjectPage() {
+        let state = DashboardViewState()
+        #expect(!state.historyHasFilters)
+        state.historyRange = .sevenDays
+        #expect(state.historyHasFilters)
+        state.historyProject = "/test/one"
+        state.historyModel = "all"
+        state.projectSearch = "one"
+        state.clearHistoryFilters()
+        #expect(!state.historyHasFilters)
+        #expect(state.historyRange == .thirtyDays)
+        #expect(state.historyProject == nil)
+        #expect(state.historyModel == nil)
+        #expect(state.projectSearch == "one")
+    }
+
     @Test func projectDetailsRespectSelectedCalendarDaysAndProject() {
         let calendar = calendar("America/Los_Angeles")
         let now = date("2026-03-09T12:00:00-07:00")

@@ -22,7 +22,7 @@ export function useDesktop(floating = false) {
     hookStatus: "未安装",
     busy: false,
     error: "",
-    status: "",
+    usageFailed: false,
     now: Date.now(),
     nativeVisible: true,
     systemDark: system.matches,
@@ -48,7 +48,8 @@ export function useDesktop(floating = false) {
         Math.max(25, Math.min(next - state.now, 2_147_483_000)),
       );
   }
-  function fail(error: unknown) {
+  function fail(error: unknown, usageFailed = false) {
+    state.usageFailed = usageFailed;
     state.error = String(error);
   }
   async function command<T>(
@@ -65,10 +66,10 @@ export function useDesktop(floating = false) {
     state.error = "";
     try {
       state.snapshot = await command<Snapshot>("read_usage", { force });
-      state.status = "";
+      state.usageFailed = false;
       schedule();
     } catch (error) {
-      fail(error);
+      fail(error, true);
     } finally {
       state.busy = false;
     }
@@ -90,21 +91,16 @@ export function useDesktop(floating = false) {
       await bootstrap();
       schedule();
     } catch (error) {
-      fail(error);
+      fail(error, true);
     } finally {
       state.busy = false;
     }
   }
   async function updatePreferences(preferences: Preferences) {
-    try {
-      state.preferences = await command<Preferences>("save_preferences", {
-        preferences,
-      });
-      schedule();
-    } catch (error) {
-      fail(error);
-      throw error;
-    }
+    state.preferences = await command<Preferences>("save_preferences", {
+      preferences,
+    });
+    schedule();
   }
   async function bootstrap() {
     const data = await command<Bootstrap>("get_app_state");
@@ -144,6 +140,7 @@ export function useDesktop(floating = false) {
           state.snapshot = payload;
           state.busy = false;
           state.error = "";
+          state.usageFailed = false;
           schedule();
         }),
         register<void>("usage-invalidated", () => {
@@ -160,6 +157,7 @@ export function useDesktop(floating = false) {
         }),
         register<string>("usage-error", (payload) => {
           state.error = payload;
+          state.usageFailed = true;
           state.busy = false;
         }),
         register<boolean>("visibility-changed", (payload) => {

@@ -59,7 +59,6 @@ enum ScreenshotFixture {
 
 @MainActor @Observable private final class DocumentationState {
     static let shared = DocumentationState()
-    var section: String? = "健康报告"
     var mode = "dashboard"
     var dark = false
     @ObservationIgnored weak var window: NSWindow?
@@ -68,7 +67,7 @@ enum ScreenshotFixture {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(200))
             guard let window else { return }
-            let size: NSSize = mode == "desktop" ? .init(width:300,height:320) : mode == "widget" ? .init(width:630,height:230) : mode == "menu" ? .init(width:320,height:300) : .init(width:1080,height:872)
+            let size: NSSize = mode == "desktop" ? .init(width:300,height:320) : mode == "widget" ? .init(width:630,height:230) : mode == "menu" ? .init(width:320,height:360) : .init(width:1080,height:872)
             window.styleMask = mode == "dashboard" ? [.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView] : [.borderless]
             window.contentMinSize = .zero; window.minSize = .zero
             window.setContentSize(size); window.center(); window.makeKeyAndOrderFront(nil)
@@ -108,7 +107,7 @@ private struct DocumentationRoot: View {
             case "menu": UsagePopoverView(store: .shared, permissionStore: PermissionStore(), compact: true, isVisible: false)
             case "widget": DocumentationWidgetPreview()
             case "desktop": DesktopWidgetView(store: .shared, dismiss: {})
-            default: AnalyticsDashboardView(store: .shared, selectedSection: $state.section)
+            default: AnalyticsDashboardView(store: .shared)
             }
         }
         .preferredColorScheme(state.dark ? .dark : .light)

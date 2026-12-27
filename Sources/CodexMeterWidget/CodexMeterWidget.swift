@@ -195,6 +195,8 @@ struct CodexMeterWidgetView: View {
                     ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute()
                 Text("\(quota.status == .stale ? "旧采样" : "采样") \(date, format: format) · 非实时")
                     .lineLimit(1).minimumScaleFactor(0.85)
+                    .fontWeight(quota.status == .stale ? .semibold : .regular)
+                    .foregroundStyle(quota.status == .stale ? Color.primary : Color.secondary)
                     .help("\(quota.sample.description)\(quota.status == .stale ? " · 打开主应用更新" : "")")
             }
             if case let .estimated(hours, _) = quota.runway, let reset = quota.sample.resetsAt {
@@ -218,10 +220,10 @@ struct CodexMeterWidgetView: View {
             Label("Codex Health", systemImage: "circle.dotted")
                 .font(.system(size: 11, weight: .medium))
             Spacer(minLength: 0)
-            Text("等待用量数据").font(.headline)
-            Text("打开主应用同步")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            Text("本地采样 · 非实时")
+            Text("等待首次同步").font(.headline)
+            Text("打开 Codex Health")
+                .font(.system(size: 11, weight: .medium))
+            Text("选择数据目录并刷新用量")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
     }
@@ -361,8 +363,8 @@ private struct WidgetQuotaPresentation {
         let statusTitle = switch status {
         case .recorded, .low: "\(period)剩余额度"
         case .stale: "\(period)上次剩余"
-        case .waitingForCycle: "额度待更新"
-        case .waitingForSample: "等待额度采样"
+        case .waitingForCycle: "\(period)额度待更新"
+        case .waitingForSample: "等待\(period)额度采样"
         }
         title = usage.isGrokBuild == true ? "Grok Build · " + statusTitle : statusTitle
         let tint = sample.remainingTint

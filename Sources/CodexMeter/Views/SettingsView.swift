@@ -109,11 +109,15 @@ struct SettingsView: View {
                 ForEach(Self.sections, id: \.id) { item in
                     let selected = item.id == section.id
                     Button { selectedTab = item.id } label: {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 17, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.secondaryInk)
-                            .frame(width: 42, height: 40)
-                            .contentShape(Rectangle())
+                        VStack(spacing: 5) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 16, weight: selected ? .semibold : .medium))
+                                .frame(height: 19)
+                            Text(item.title).font(.caption.weight(selected ? .semibold : .medium))
+                        }
+                        .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.secondaryInk)
+                        .frame(width: 68, height: 54)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(DashboardNavigationButtonStyle(selected: selected))
                     .help(item.title).accessibilityLabel(item.title)
@@ -121,7 +125,7 @@ struct SettingsView: View {
                 }
                 Spacer()
             }
-            .padding(.top, 17).frame(width: 70)
+            .padding(.top, 17).frame(width: 88)
             .background(DashboardPalette.surface)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
@@ -163,6 +167,7 @@ struct SettingsView: View {
                 PermissionSettingsSection()
             }
             .formStyle(.grouped)
+            .tint(DashboardPalette.quotaColor(.green))
             .scrollContentBackground(.hidden)
         case "api":
             APISettingsView(accounts: accounts)
@@ -170,7 +175,9 @@ struct SettingsView: View {
             VStack(spacing: 10) {
                 SettingsLogo(assetName: selectedIcon.assetName(for: colorScheme), size: 64)
                 Text("Codex Health").font(.title2.weight(.bold))
-                Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") · 在本机统计 Codex 用量")
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+                Text("版本 \(version)" + (build.map { "（构建 \($0)）" } ?? "") + " · 在本机统计 Codex 用量")
                     .foregroundStyle(DashboardPalette.secondaryInk)
                 AppUpdateSection()
                     .padding(.top, 12)
@@ -236,6 +243,7 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .tint(DashboardPalette.quotaColor(.green))
             .scrollContentBackground(.hidden)
         }
     }

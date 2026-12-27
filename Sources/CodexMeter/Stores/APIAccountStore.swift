@@ -251,8 +251,13 @@ final class APIAccountStore {
 
     func refreshMenu(force: Bool = false) async {
         prepare()
+        await refreshAccounts(menuAccounts, force: force)
+    }
+
+    /// A bulk refresh must never switch the account pinned by a manual action.
+    func refreshAccounts(_ targets: [APIAccount], force: Bool) async {
         await withTaskGroup(of: Void.self) { group in
-            for account in menuAccounts {
+            for account in targets {
                 guard let session = sessions[account.id] else { continue }
                 group.addTask { await session.refresh(force: force) }
             }

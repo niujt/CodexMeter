@@ -12,6 +12,7 @@ struct AnalyticsDashboardView: View {
     @State private var viewState = DashboardViewState()
     @Bindable private var comparison = UsageComparisonPresentation.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system.rawValue
+    @AppStorage("codexMeter.sidebarCollapsed") private var sidebarCollapsed = false
 
     init(store: UsageStore, section: String = "健康报告", accounts: APIAccountStore = .shared) {
         self.store = store
@@ -33,7 +34,7 @@ struct AnalyticsDashboardView: View {
                         Button("切换到 Codex") { store.selectGrok(false) }
                     }
                     DashboardPanel { GrokBuildView(store: store, expanded: true) }
-                }.frame(maxWidth: 600).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.frame(maxWidth: 720).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.ink)
                     .progressViewStyle(FlatProgressStyle())
             } else {
@@ -46,16 +47,37 @@ struct AnalyticsDashboardView: View {
     }
 
     private var codexDashboard: some View {
-        HStack(alignment: .top, spacing: 0) {
-            DashboardSidebar(selection: $selectedSection)
-
-            ScrollView {
-                detail
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        GeometryReader { bounds in
+            let wide = DashboardSidebar.canExpand(in: bounds.size.width)
+            HStack(alignment: .top, spacing: 0) {
+                DashboardSidebar(selection: $selectedSection, showsTitles: wide && !sidebarCollapsed,
+                                 toggleTitles: wide ? { sidebarCollapsed.toggle() } : nil)
+                ScrollView {
+                    detail.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(selectedSection)
+                .safeAreaInset(edge: .bottom) {
+                    if selectedSection == "项目与用量", let path = viewState.unfollowedPath,
+                       !projectPathStore.followedPaths.contains(path) {
+                        HStack(spacing: 12) {
+                            Label("已取消关注 " + URL(fileURLWithPath: path).lastPathComponent,
+                                  systemImage: "folder").lineLimit(1).truncationMode(.middle).help(path)
+                            Button("撤销") {
+                                projectPathStore.follow(path)
+                                viewState.unfollowedPath = nil
+                            }
+                            Button("关闭", systemImage: "xmark") { viewState.unfollowedPath = nil }
+                                .labelStyle(.iconOnly).buttonStyle(.plain).help("关闭提示")
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
+                    }
+                }
+                .onChange(of: selectedSection) { _, _ in viewState.unfollowedPath = nil }
+                .transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .id(selectedSection)
-            .transition(.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedSection)
         .background(DashboardPalette.canvas)
@@ -104,17 +126,7 @@ struct AnalyticsDashboardView: View {
                 WeeklyReceiptButton(snapshot: store.snapshot)
             }
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("刷新用量与账户额度") { Task { await store.refresh(userInitiated: true) } }
-                    Button("重新读取全部记录") { Task { await store.refresh(force: true, userInitiated: true) } }
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                } primaryAction: {
-                    Task { await store.refresh(userInitiated: true) }
-                }
-                .disabled(store.isRefreshing)
-                .keyboardShortcut("r", modifiers: .command)
-                .help("刷新本机用量并查询账户额度；展开菜单可重新读取全部记录")
+                refreshControl
             }
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -129,16 +141,61 @@ struct AnalyticsDashboardView: View {
                 } label: {
                     Label("外观", systemImage: appearanceMode.icon)
                 }
+                .help("外观 · \(appearanceMode.title)")
                 Button { openSettings() } label: { Label("设置", systemImage: "gearshape") }
+                    .help("设置 · ⌘,")
             }
+        }
+    }
+
+    private var isAPIPage: Bool {
+        selectedSection == "API 用量与费用" || selectedSection == "DeepSeek 余额"
+    }
+
+    private var displayedAccounts: [APIAccount] {
+        accounts.accounts.filter { selectedSection != "DeepSeek 余额" || $0.provider == .deepSeek }
+    }
+
+    private var refreshingAccounts: Bool {
+        displayedAccounts.contains { accounts.sessions[$0.id]?.isRefreshing == true }
+    }
+
+    @ViewBuilder private var refreshControl: some View {
+        if isAPIPage {
+            Button {
+                let targets = displayedAccounts
+                Task { await accounts.refreshAccounts(targets, force: true) }
+            } label: {
+                Label("刷新本页账户", systemImage: "arrow.clockwise")
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .help("刷新本页所有账户，保留菜单栏选择 · ⌘R")
+            .disabled(refreshingAccounts || displayedAccounts.isEmpty)
+        } else {
+            Menu {
+                Button("刷新用量与账户额度") { Task { await store.refresh(userInitiated: true) } }
+                Button("重新读取全部记录") { Task { await store.refresh(force: true, userInitiated: true) } }
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+            } primaryAction: {
+                Task { await store.refresh(userInitiated: true) }
+            }
+            .disabled(store.isRefreshing)
+            .keyboardShortcut("r", modifiers: .command)
+            .help("刷新本机用量与账户额度 · ⌘R。展开可重新读取全部记录")
         }
     }
 
     private var refreshStatusItem: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            UsageRefreshStatusView(store: store)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 8)
+            if isAPIPage {
+                Text(refreshingAccounts ? "正在查询账户…" : "本页 \(displayedAccounts.count) 个账户")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                UsageRefreshStatusView(store: store)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+            }
         }
     }
 
@@ -157,7 +214,15 @@ struct AnalyticsDashboardView: View {
                     focusedAccount = id
                     selectedSection = "API 用量与费用"
                 },
-                accounts: accounts
+                accounts: accounts,
+                navigate: { page in
+                    if page == "使用趋势" { viewState.trendGranularity = .daily }
+                    if page == "项目与用量" {
+                        viewState.projectRange = .sevenDays
+                        viewState.projectSearch = ""
+                    }
+                    selectedSection = page
+                }
             )
             .padding(28)
             .frame(maxWidth: 1_100, alignment: .leading)

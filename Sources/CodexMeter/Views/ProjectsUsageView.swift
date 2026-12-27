@@ -53,6 +53,11 @@ struct ProjectsUsageView: View {
                     Button("用量对比", systemImage: "chart.bar.xaxis") {
                         UsageComparisonPresentation.shared.show(report, in: store)
                     }
+                    .help("对比今天和昨天截至最近已结束整点的用量")
+                } else {
+                    Label("暂无同期对比", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                        .help("需要最新采样和昨天同一时段的用量记录，仅对比已结束的整点时段")
                 }
                 Button("添加项目目录", systemImage: "folder.badge.plus") { pathStore.addFolder() }
                     .buttonStyle(.bordered)
@@ -129,7 +134,10 @@ struct ProjectsUsageView: View {
                             isFollowed: followedPaths.contains(project.path),
                             showDetails: { selection = ProjectSelection(path: project.path) },
                             showModel: { selection = ProjectSelection(path: project.path, model: $0) },
-                            remove: { pathStore.remove(project.path) }
+                            remove: {
+                                pathStore.remove(project.path)
+                                viewState.unfollowedPath = project.path
+                            }
                         )
                     }
                 }
@@ -234,8 +242,9 @@ private struct ProjectUsageRow: View {
             HStack(spacing: 14) {
                 Button(action: showDetails) {
                     HStack(spacing: 14) {
-                        Image(systemName: isFollowed ? "folder.fill.badge.checkmark" : "folder.fill")
+                        Image(systemName: isFollowed ? "pin.fill" : "folder.fill")
                             .font(.title3).foregroundStyle(DashboardPalette.secondaryInk).frame(width: 28)
+                            .help(isFollowed ? "已关注" : "项目目录")
                         VStack(alignment: .leading, spacing: 4) {
                             Text(project.name).font(.headline).lineLimit(1).truncationMode(.middle)
                             if showFullPath {
@@ -262,9 +271,12 @@ private struct ProjectUsageRow: View {
                     + (estimateTip.map { "，\($0)" } ?? ""))
                 .accessibilityHint(Text(verbatim: project.path))
                 if isFollowed {
-                    Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }
-                        .buttonStyle(.plain).help("移除关注目录")
-                        .accessibilityLabel("移除关注目录 \(project.name)")
+                    Button(action: remove) {
+                        Image(systemName: "xmark.circle")
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("取消关注，保留本机目录和用量记录")
+                    .accessibilityLabel("取消关注 \(project.name)")
                 }
             }
             if !modelShares.isEmpty {
@@ -287,7 +299,7 @@ private struct ProjectUsageRow: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .padding(.leading, 40)
             }
             ProgressView(value: Double(project.tokens), total: Double(max(1, total)))
@@ -389,13 +401,21 @@ private struct ProjectDetailSheet: View {
     let yuanPerDollar: Decimal?
     let range: ProjectRange
     let records: [UsageRecord]
+    @State private var copied = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(project.name).font(.title2.bold())
+                Text(project.name).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if !project.path.isEmpty {
+                    Button(copied ? "已复制" : "复制路径", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(project.path, forType: .string)
+                    }
+                    .help(project.path)
+                }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(project.path.isEmpty ? "会话未提供工作目录" : project.path)

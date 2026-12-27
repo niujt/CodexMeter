@@ -8,8 +8,11 @@ final class ProjectPathStore {
     private static let pathsKey = "codexHealth.followedProjectPaths"
     private(set) var followedPaths: [String]
 
-    init() {
-        followedPaths = UserDefaults.standard.stringArray(forKey: Self.pathsKey) ?? []
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        followedPaths = defaults.stringArray(forKey: Self.pathsKey) ?? []
     }
 
     func addFolder() {
@@ -23,7 +26,10 @@ final class ProjectPathStore {
         panel.canCreateDirectories = false
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let path = url.standardizedFileURL.path
+        follow(url.standardizedFileURL.path)
+    }
+
+    func follow(_ path: String) {
         guard !followedPaths.contains(path) else { return }
         followedPaths.append(path)
         followedPaths.sort()
@@ -36,6 +42,6 @@ final class ProjectPathStore {
     }
 
     private func persist() {
-        UserDefaults.standard.set(followedPaths, forKey: Self.pathsKey)
+        defaults.set(followedPaths, forKey: Self.pathsKey)
     }
 }

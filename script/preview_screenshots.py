@@ -39,7 +39,17 @@ extension Notification.Name {
 @MainActor @Observable final class UsageStore {
     static let shared = UsageStore()
     let resetHistory = ResetHistoryStore()
+    var usesGrok = false
+    let grokLoading = false
+    let grokMessage: String? = "演示数据"
+    func selectGrok(_ enabled: Bool) { usesGrok = enabled }
+    func syncGrokLogin() {}
+    func grokSample(at now: Date) -> QuotaSampleState {
+        QuotaSampleState(percent: 32, sampledAt: ScreenshotFixture.now,
+                         resetsAt: ScreenshotFixture.now.addingTimeInterval(86400), now: now)
+    }
     var snapshot = ScreenshotFixture.snapshot
+    func cycleSamples() -> [QuotaCyclePoint] { [] }
     var isRefreshing = false
     var isWaitingForQuota = false
     var errorMessage: String?
@@ -69,32 +79,31 @@ for path in sorted((ROOT / "Sources/CodexMeter").rglob("*.swift")):
     source = path.read_text()
     if path.name == "CodexMeterApp.swift":
         source = source.replace("@main\n", "")
-        source = source.replace(
-            "AnalyticsDashboardView(store: store)",
-            'AnalyticsDashboardView(store: store, selectedSection: .constant("健康报告"))',
-        )
     elif path.name == "UsageStore.swift":
         feedback = source[source.index("struct UsageRefreshFeedback:"):source.index("@MainActor")]
         source = usage_store + feedback + source[source.index("struct CachedQuotaRate:"):]
-    elif path.name == "AnalyticsDashboardView.swift":
-        source = source.replace(
-            '@State private var selectedSection: String? = "健康报告"',
-            '@Binding var selectedSection: String?',
-        )
-    elif path.name == "RateHistory.swift":
-        source = source[:source.index("enum RateHistory {")] + """enum RateHistory {
-    static func append(_ percent: Double) {}
-    static func samples() -> [RateSample] { [] }
-    static func weightedVelocity(now: Date = .now) -> RateVelocity? {
-        RateVelocity(percentPerHour: 0.35, windowsUsed: [1, 6, 24])
+    elif path.name == "TaskMonitor.swift":
+        # Exercise the task filters without resolving a real session directory.
+        source = source[:source.index("actor TaskMonitorReader {")] + """actor TaskMonitorReader {
+    static let shared = TaskMonitorReader()
+    func read(source: CodexDataSource, includeTitles: Bool) async throws -> [MonitoredTask] {
+        [MonitoredTask(id: "demo-1", project: "aurora-app", phase: .running,
+                       lastActivity: ScreenshotFixture.now, conversationTitle: includeTitles ? "检查首页用量" : nil),
+         MonitoredTask(id: "demo-2", project: "canvas-ui", phase: .failed,
+                       lastActivity: ScreenshotFixture.now, conversationTitle: includeTitles ? "排查图表布局" : nil)]
     }
 }
 """
+    elif path.name == "GrokBuildView.swift":
+        source = source.replace("GrokLoginWindow.shared.open(store: store)", "()")
     elif path.name == "ResetHistoryClient.swift":
         source = source[:source.index("actor ResetHistoryClient {")] + """actor ResetHistoryClient {
     func load(context: CodexDataContext, knownEvents: [ResetHistoryEvent] = []) async throws -> [ResetHistoryEvent] {
         [ResetHistoryEvent(id: "demo-used", kind: "used", occurredAt: ScreenshotFixture.now.addingTimeInterval(-86400)),
          ResetHistoryEvent(id: "demo-granted", kind: "granted", occurredAt: ScreenshotFixture.now.addingTimeInterval(-3 * 86400))]
+    }
+    func balance(context: CodexDataContext) async throws -> ResetCardBalance {
+        ResetCardBalance(availableCount: 2, nextExpiration: ScreenshotFixture.now.addingTimeInterval(172800))
     }
     static func sorted(_ events: some Sequence<ResetHistoryEvent>) -> [ResetHistoryEvent] {
         events.sorted { $0.occurredAt == $1.occurredAt ? $0.id < $1.id : $0.occurredAt > $1.occurredAt }
@@ -104,10 +113,6 @@ for path in sorted((ROOT / "Sources/CodexMeter").rglob("*.swift")):
     (SOURCES / path.name).write_text(source)
 
 widget = (ROOT / "Sources/CodexMeterWidget/CodexMeterWidget.swift").read_text().replace("@main\n", "")
-widget = widget.replace(
-    '@Environment(\\.widgetFamily) private var family',
-    'var family: WidgetFamily = .systemMedium',
-)
 widget += """
 
 struct DocumentationWidgetPreview: View {

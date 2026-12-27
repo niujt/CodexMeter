@@ -27,6 +27,7 @@ struct WeeklyReceiptButton: View {
             Label("导出周用量小票", systemImage: "receipt")
         }
         .disabled(snapshot.lastUpdated == nil)
+        .help("预览并导出本机近 7 天的 Token 用量，不含 API 账单")
         .sheet(isPresented: Binding(get: { receipt != nil }, set: { if !$0 { receipt = nil } })) {
             if let receipt { WeeklyReceiptPreview(data: receipt) }
         }
@@ -42,7 +43,12 @@ private struct WeeklyReceiptPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("周用量小票").font(.headline)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("周用量小票").font(.headline)
+                    let start = data.days.first?.date ?? data.end
+                    Text("\(start, format: .dateTime.month().day()) 至 \(data.end, format: .dateTime.month().day()) · \(data.snapshot.lastSevenDays.total.formatted()) Token")
+                        .font(.caption).monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
+                }
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
@@ -58,7 +64,7 @@ private struct WeeklyReceiptPreview: View {
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(20)
         }
-        .frame(width: 480, height: 760)
+        .frame(width: 480, height: min(760, max(460, (NSScreen.main?.visibleFrame.height ?? 880) - 120)))
         .alert("导出失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
         } message: { Text(errorMessage ?? "") }
@@ -70,6 +76,7 @@ private struct WeeklyReceiptPreview: View {
         panel.nameFieldStringValue = "Codex-Health-周用量-\(data.end.formatted(.iso8601.year().month().day().dateSeparator(.dash))).png"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        saved = false
         do {
             try WeeklyReceiptExporter.png(data: data).write(to: url, options: .atomic)
             saved = true

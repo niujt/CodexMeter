@@ -13,7 +13,7 @@ struct DeepSeekBalanceView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 if let accountName {
-                    APIAccountHeading(name: accountName, provider: "DeepSeek · 当前余额",
+                    APIAccountHeading(name: accountName, provider: "DeepSeek · 账户余额",
                                       isActive: isActive, onActivate: onActivate)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -24,10 +24,12 @@ struct DeepSeekBalanceView: View {
                     Spacer()
                     Button("设置密钥", systemImage: "key") { openDeepSeekSettings() }
                 }
-                Button("刷新余额", systemImage: "arrow.clockwise") {
+                Button(isActive || onActivate == nil ? "刷新余额" : "刷新并显示", systemImage: "arrow.clockwise") {
                     onActivate?()
                     Task { await balance.refresh(force: true) }
-                }.disabled(!balance.hasCredential || balance.isRefreshing)
+                }
+                .disabled(!balance.hasCredential || balance.isRefreshing)
+                .help(isActive || onActivate == nil ? "刷新余额" : "立即查询并在菜单栏显示此账户")
             }
             if balance.isRefreshing { ProgressView("正在查询 DeepSeek 余额…").controlSize(.small) }
             if let error = balance.errorMessage {
@@ -38,10 +40,11 @@ struct DeepSeekBalanceView: View {
             }
 
             if let snapshot = balance.snapshot {
-                StatusTip(text: (balance.errorMessage == nil ? "" : "上次查询 · ")
+                let current = balance.errorMessage == nil
+                StatusTip(text: (current ? "" : "上次查询 · ")
                       + (snapshot.isAvailable ? "余额可供 API 调用" : "无可用余额供 API 调用"),
-                      icon: snapshot.isAvailable ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
-                      color: DashboardPalette.quotaColor(snapshot.isAvailable ? .green : .yellow))
+                      icon: current && snapshot.isAvailable ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                      color: DashboardPalette.quotaColor(current && snapshot.isAvailable ? .green : .yellow))
                 ForEach(snapshot.balances) { item in
                     DashboardPanel {
                         VStack(alignment: .leading, spacing: 20) {
@@ -65,8 +68,9 @@ struct DeepSeekBalanceView: View {
                     Text("官方接口未返回余额明细，请稍后刷新或到官方控制台核对。")
                         .foregroundStyle(DashboardPalette.secondaryInk)
                 }
-                Text("查询时间：\(snapshot.checkedAt.formatted(date: .abbreviated, time: .standard))")
-                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                Label("上次成功查询 · \(snapshot.checkedAt.formatted(date: .abbreviated, time: .standard))",
+                      systemImage: "clock")
+                    .font(.callout).foregroundStyle(current ? DashboardPalette.secondaryInk : DashboardPalette.quotaColor(.yellow))
             } else if accountName != nil && !balance.hasCredential && balance.errorMessage == nil {
                 Label("未配置 DeepSeek API Key", systemImage: "key").font(.callout)
             } else if accountName == nil && !balance.hasCredential {

@@ -90,9 +90,11 @@ struct APIAccountRow: View {
                         if let note = summary.note { Text(note).foregroundStyle(.secondary).lineLimit(2) }
                     }
                 }
-                .font(.callout).frame(minHeight: 18).contentShape(Rectangle())
+                .font(.callout).frame(minHeight: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            .accessibilityHint(expanded ? "收起账户详情" : "展开查看明细与查询时间")
             .help([title, summary.metric, value, stamp, summary.note].compactMap { $0 }.joined(separator: "\n"))
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -121,7 +123,7 @@ struct APIMenuSummary: View {
     let accounts: APIAccountStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 4) {
             if let error = accounts.loadError {
                 Text(error.localizedDescription).font(.caption)
             }
@@ -146,7 +148,12 @@ struct APIOverview: View {
             if !accounts.accounts.isEmpty {
                 DashboardPanel {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("API 账户").font(.headline)
+                        HStack {
+                            Text("API 账户").font(.headline)
+                            Spacer()
+                            Text("查看后，菜单栏将显示该服务商的这个账户")
+                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                        }
                         ForEach(accounts.accounts) { account in
                             if let session = accounts.sessions[account.id] {
                                 Divider()
@@ -156,11 +163,16 @@ struct APIOverview: View {
                                 } label: {
                                     HStack {
                                         APIAccountRow(account: account, session: session)
+                                        if accounts.menuAccounts.contains(where: { $0.id == account.id }) {
+                                            Image(systemName: "menubar.rectangle").foregroundStyle(.secondary)
+                                                .accessibilityLabel("菜单栏显示中")
+                                        }
                                         Image(systemName: "chevron.right").font(.caption)
                                     }
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .help("查看详情并在菜单栏显示此账户")
                                 .task(id: session.identity) { await session.refresh(force: false) }
                             }
                         }
@@ -188,11 +200,12 @@ struct APIAccountsView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 DashboardTitle(title: provider == .deepSeek ? "DeepSeek 余额" : "API 用量与费用",
-                               subtitle: "菜单栏显示各服务最近查看、刷新或绑定的账户。")
+                               subtitle: "单独刷新会切换菜单栏账户。工具栏批量刷新保留当前选择。")
                 Spacer()
                 Button("管理账户", systemImage: "key") {
                     UserDefaults.standard.set("api", forKey: SettingsView.selectedTabKey)
-                    if let provider { UserDefaults.standard.set(provider.rawValue, forKey: APISettingsView.providerKey) }
+                    let selected = provider ?? rows.first?.provider ?? .openAI
+                    UserDefaults.standard.set(selected.rawValue, forKey: APISettingsView.providerKey)
                     openSettings()
                 }
             }
@@ -201,7 +214,7 @@ struct APIAccountsView: View {
             }
             if rows.isEmpty && accounts.loadError == nil {
                 ContentUnavailableView("尚未绑定 API 账户", systemImage: "key",
-                    description: Text("在“设置 → API”中添加账户，查看用量、费用或余额。"))
+                    description: Text("在“设置 → API 账户”中添加账户，查看用量、费用或余额。"))
             }
             ForEach(rows) { account in
                 if let session = accounts.sessions[account.id] {

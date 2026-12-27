@@ -116,13 +116,13 @@ private struct ProviderAccountForm: View {
             }
             Spacer()
             if refreshing { ProgressView().controlSize(.small) }
-            Button("查看") {
+            Button(active ? "查看" : "查看并显示") {
                 viewedID = account.id
                 accounts.activate(account.id)
                 Task { await accounts.sessions[account.id]?.refresh(force: true) }
             }
             .help("将此账户显示在菜单栏并立即刷新")
-            .disabled(active && refreshing)
+            .disabled(refreshing)
             Button("编辑", action: edit)
             Button("解除绑定…", role: .destructive) { pendingUnbind = account }
         }
@@ -131,9 +131,15 @@ private struct ProviderAccountForm: View {
     }
 
     private var editor: some View {
-        Section {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validName = (1...24).contains(label.count)
+        return Section {
             TextField("账户名称", text: $name, prompt: Text("便于区分的名称，最多 24 个字符"))
                 .id("editor")
+            if !name.isEmpty && !validName {
+                Text("请输入 1 到 24 个字符的账户名称。")
+                    .font(.caption).foregroundStyle(DashboardPalette.quotaColor(.red))
+            }
             SecureField(keyTitle, text: $keyText, prompt: Text(editing == nil ? "输入密钥" : "重新输入或导入密钥"))
                 .autocorrectionDisabled()
             HStack {
@@ -144,7 +150,7 @@ private struct ProviderAccountForm: View {
                 }
                 Button(editing == nil ? "添加绑定" : "替换绑定") { save() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(name.isEmpty || keyText.isEmpty)
+                    .disabled(!validName || keyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let feedback { Text(feedback).font(.callout) }
         } header: {
@@ -154,7 +160,7 @@ private struct ProviderAccountForm: View {
                 Text("添加 \(provider.title) 账户")
             }
         } footer: {
-            Text("密钥保存在本机钥匙串。添加、替换或点击“查看”后，菜单栏显示该服务商的这个账户。")
+            Text("密钥保存在本机钥匙串。添加、替换或查看后，菜单栏显示该服务商的这个账户。")
         }
     }
 

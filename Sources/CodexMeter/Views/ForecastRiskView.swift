@@ -29,7 +29,7 @@ struct ForecastRiskView: View {
                     DashboardPanel {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("续航预测").font(.headline)
+                                Text("预计可用时长").font(.headline)
                                 Spacer(minLength: 8)
                                 Picker("时间单位", selection: $durationUnit) {
                                     ForEach(ForecastDurationUnit.allCases) { Text($0.title).tag($0.rawValue) }
@@ -45,7 +45,11 @@ struct ForecastRiskView: View {
                             }
                             if case let .estimated(hours, _) = runway {
                                 let now = Date.now
-                                Text(RunwayProjection(hours: hours, now: now, reset: rate.resetsAt).status(now: now, reset: rate.resetsAt))
+                                let projection = RunwayProjection(hours: hours, now: now, reset: rate.resetsAt)
+                                Label(projection.status(now: now, reset: rate.resetsAt),
+                                      systemImage: projection.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(DashboardPalette.quotaColor(projection.sufficient ? .green : .red))
                             } else {
                                 Text(runway.summary)
                             }
@@ -63,7 +67,7 @@ struct ForecastRiskView: View {
                         }
                         FlatDivider()
                         RiskLine(icon: health.icon, color: health.color, title: "当前判断", detail: health.detail)
-                        RiskLine(icon: "clock.arrow.circlepath", color: DashboardPalette.ink, title: "下次重置", detail: rate.resetsAt.formatted(.dateTime.year().month().day().hour().minute()))
+                        RiskLine(icon: "clock.arrow.circlepath", color: DashboardPalette.ink, title: "下次重置（本地时间）", detail: rate.resetsAt.formatted(.dateTime.year().month().day().hour().minute()))
                         RiskLine(icon: "chart.line.uptrend.xyaxis", color: DashboardPalette.secondaryInk, title: "估算依据", detail: store.measuredVelocity.map { "已使用近 \($0.description) 小时的额度变化样本。" } ?? "暂无连续变化样本，已使用本周期平均速度。")
                     }
                 }

@@ -147,8 +147,22 @@ struct APIAccountStoreTests {
             case .openAI(let billing): #expect((billing.snapshot != nil) == expected)
             case .deepSeek(let deepSeek): #expect((deepSeek.snapshot?.balances.first?.total == 75) == expected)
             }
-            // Batch refresh visits every card without an explicit activation.
-            await session.refresh(force: true)
+        }
+        await restarted.refreshAccounts(stable.filter { $0.provider == .deepSeek }, force: true)
+        for account in second {
+            let session = try #require(restarted.sessions[account.id])
+            switch session {
+            case .openAI(let billing): #expect(billing.snapshot == nil)
+            case .deepSeek(let deepSeek): #expect(deepSeek.snapshot?.balances.first?.total == 75)
+            }
+        }
+        await restarted.refreshAccounts(stable, force: true)
+        for account in stable {
+            let session = try #require(restarted.sessions[account.id])
+            switch session {
+            case .openAI(let billing): #expect(billing.snapshot != nil)
+            case .deepSeek(let deepSeek): #expect(deepSeek.snapshot?.balances.first?.total == 75)
+            }
         }
         #expect(restarted.menuAccounts == selected)
         #expect(restarted.accounts == stable)

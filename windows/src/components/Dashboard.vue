@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import {
+  ChevronRight,
   House,
   ChartNoAxesCombined,
   Cpu,
@@ -24,14 +25,16 @@ import { useDesktop } from "../desktop";
 import {
   tokens,
   exact,
-  projectName,
   replySpeed,
   quotaDisplay,
   duration,
   hours,
-  type Ranked,
   type ResetEvent,
 } from "../types";
+import {
+  historyPageSize, hourlySlots, lastHistoryPage, modelRanks, projectLabels, projectPeriods,
+  projectRecordsFor, rankModels, recordsInRange, type ModelRank, type ProjectPeriod,
+} from "../dashboard";
 import { receiptPNG } from "../receipt";
 import TrendChart from "./TrendChart.vue";
 import Modal from "./Modal.vue";
@@ -42,6 +45,11 @@ import { useApiAccounts, type ApiProvider } from "../apiAccounts";
 const desktop = useDesktop(),
   state = desktop.state;
 const accounts = useApiAccounts(desktop.command);
+const main = ref<HTMLElement>();
+const refreshMenu = ref<HTMLDetailsElement>();
+const historyTable = ref<HTMLElement>();
+const permissionCenter = ref<InstanceType<typeof PermissionCenter>>();
+const modelRank = ref<ModelRank>("tokens");
 const settingsTab = ref("通用"), settingsProvider = ref<ApiProvider>("openai");
 const sections = [
   { name: "健康报告", icon: House },
@@ -60,15 +68,33 @@ const section = ref("健康报告"),
 const apiProvider = computed<ApiProvider | null>(() => section.value === 'API 用量与费用' ? 'openai' : section.value === 'DeepSeek 余额' ? 'deepseek' : null);
 function openSettings() { settingsTab.value = '通用'; settings.value = true; }
 function openApiSettings(provider: ApiProvider) { settingsTab.value = 'API'; settingsProvider.value = provider; settings.value = true; }
+const refreshBusy = computed(() => apiProvider.value
+  ? accounts.states[apiProvider.value].busy
+  : state.busy);
+const refreshDisabled = computed(() => {
+  const provider = apiProvider.value;
+  if (provider) {
+    const status = accounts.states[provider];
+    return status.busy || (!status.configured && !status.error);
+  }
+  return !state.preferences.directory || state.busy;
+});
 const granularity = ref("daily"),
-  projectRange = ref("week"),
+  projectRange = ref<ProjectPeriod>("week"),
   fullPaths = ref(false),
-  selectedProject = ref<Ranked | null>(null);
+  selectedPath = ref<string | null>(null);
+const selectedPeriod = computed<ProjectPeriod>(() => section.value === "健康报告" ? "week" : projectRange.value);
+const selectedProject = computed(() => {
+  if (selectedPath.value === null) return null;
+  const rows = section.value === "健康报告" ? snapshot.value?.projects : projects.value;
+  return rows?.find(p => p.name === selectedPath.value) ?? null;
+});
 const historyDays = ref(30),
-  historyModel = ref("全部"),
-  historyProject = ref("全部"),
+  historyModel = ref<string | null>(null),
+  historyProject = ref<string | null>(null),
   filter = ref(""),
   page = ref(1);
+const resetPreview = 2;
 const resetEvents = ref<ResetEvent[]>([]),
   resetBusy = ref(false),
   resetError = ref(""),
@@ -93,17 +119,17 @@ const health = computed(() =>
 const subtitles: Record<string, string> = {
   健康报告: "本机 Codex 用量、额度和近期效率。",
   使用趋势: "按 Token 计数增量归属实际发生的日期和小时。",
-  模型与效率: "有效轮次统计可配对的用户消息与最终回答；耗时为端到端时长。",
-  项目与用量: "按会话工作目录归类；不会读取项目源码。",
-  预测与风险: "按 1 / 6 / 24 小时额度变化加权；样本不足时采用周期平均速度。",
+  模型与效率: "近 7 天 · 有效轮次来自配对的用户消息和最终回答，耗时包含整个轮次。",
+  项目与用量: "按会话工作目录归类，不读取项目源码。",
+  预测与风险: "按 1 / 6 / 24 小时额度变化加权，样本不足时采用周期平均速度。",
   历史记录: "按小时、模型和目录汇总最近 30 天 Token 增量。",
   'API 用量与费用': 'OpenAI 官方组织数据 · 本月按 UTC 统计',
-  'DeepSeek 余额': 'DeepSeek 官方账户 · 当前剩余余额',
+  'DeepSeek 余额': 'DeepSeek 官方账户 · 按币种查看余额',
 };
 const points = computed(() =>
   granularity.value === "daily"
     ? (snapshot.value?.dailyUsage ?? [])
-    : (snapshot.value?.hourlyUsage ?? []),
+    : snapshot.value ? hourlySlots(snapshot.value.hourlyUsage, snapshot.value.observedAt) : [],
 );
 const projects = computed(() => {
   const rows =
@@ -138,39 +164,59 @@ const models = computed(
 const modelTotal = computed(() =>
   models.value.reduce((sum, m) => sum + m.tokens, 0),
 );
-const modelOptions = computed(() => [
-    "全部",
-    ...new Set(snapshot.value?.records.map((r) => r.model)),
-  ]),
-  projectOptions = computed(() => [
-    "全部",
-    ...new Set(snapshot.value?.records.map((r) => r.project)),
-  ]);
-const records = computed(
-  () =>
-    snapshot.value?.records.filter(
-      (r) =>
-        Date.parse(r.date) >= state.now - historyDays.value * 86_400_000 &&
-        (historyModel.value === "全部" || r.model === historyModel.value) &&
-        (historyProject.value === "全部" ||
-          r.project === historyProject.value) &&
-        `${r.project} ${r.model}`
-          .toLowerCase()
-          .includes(filter.value.toLowerCase()),
-    ) ?? [],
-);
-const visibleRecords = computed(() =>
-    records.value.slice((page.value - 1) * 50, page.value * 50),
-  ),
-  recordTotal = computed(() =>
-    records.value.reduce((sum, r) => sum + r.tokens, 0),
+const rankedModels = computed(() => rankModels(models.value, modelRank.value));
+const modelOptions = computed(() => [...new Set(snapshot.value?.records.map(r => r.model))]);
+const projectOptions = computed(() => [...new Set(snapshot.value?.records.map(r => r.project))]);
+const labels = computed(() => projectLabels([
+  ...projectOptions.value,
+  ...projects.value.map(p => p.name),
+  ...(snapshot.value?.projects.map(p => p.name) ?? []),
+]));
+const recordsByDate = computed(() => snapshot.value
+  ? recordsInRange(snapshot.value.records, historyDays.value, snapshot.value.observedAt)
+  : []);
+const records = computed(() => {
+  const query = filter.value.toLowerCase().trim();
+  return recordsByDate.value.filter(r =>
+    (historyModel.value === null || r.model === historyModel.value) &&
+    (historyProject.value === null || r.project === historyProject.value) &&
+    (!query || `${r.project} ${r.model}`.toLowerCase().includes(query)),
   );
-const projectRecords = computed(
-  () =>
-    snapshot.value?.records.filter(
-      (r) => r.project === selectedProject.value?.name,
-    ) ?? [],
+});
+const maxPage = computed(() => lastHistoryPage(records.value.length));
+const visibleRecords = computed(() =>
+  records.value.slice((page.value - 1) * historyPageSize, page.value * historyPageSize),
 );
+const recordTotal = computed(() => records.value.reduce((sum, r) => sum + r.tokens, 0));
+const historyFiltered = computed(() => historyDays.value !== 30 ||
+  historyModel.value !== null || historyProject.value !== null || filter.value.length > 0);
+const projectRecords = computed(() => snapshot.value && selectedProject.value
+  ? projectRecordsFor(snapshot.value.records, selectedProject.value.name, selectedPeriod.value, snapshot.value.observedAt)
+  : []);
+function clearFilters() {
+  historyModel.value = null;
+  historyProject.value = null;
+  filter.value = "";
+  historyDays.value = 30;
+  page.value = 1;
+}
+async function goToPage(value: number) {
+  page.value = Math.max(1, Math.min(value, maxPage.value));
+  await nextTick();
+  historyTable.value?.focus({ preventScroll: true });
+  historyTable.value?.scrollIntoView({ block: "start" });
+}
+watch(maxPage, value => {
+  if (page.value > value) void goToPage(value);
+});
+watch([historyModel, historyProject, historyDays, filter], () => { page.value = 1; });
+watch(modelOptions, values => {
+  if (historyModel.value !== null && !values.includes(historyModel.value)) historyModel.value = null;
+});
+watch(projectOptions, values => {
+  if (historyProject.value !== null && !values.includes(historyProject.value)) historyProject.value = null;
+});
+watch(selectedProject, project => { if (!project) selectedPath.value = null; });
 watch(
   () => snapshot.value?.contextId,
   () => {
@@ -183,10 +229,9 @@ watch(
 watch(
   () => snapshot.value?.dataPath,
   () => {
-    selectedProject.value = null;
-    historyModel.value = "全部";
-    historyProject.value = "全部";
-    page.value = 1;
+    selectedPath.value = null;
+    feedback("");
+    clearFilters();
   },
 );
 const unread = computed(
@@ -195,60 +240,119 @@ const unread = computed(
       (e) => e.status === "new" && e.attention !== "info",
     ).length,
 );
+let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
+const actionMessage = ref("");
+function feedback(value: string) {
+  clearTimeout(feedbackTimer);
+  actionMessage.value = value;
+  if (value) feedbackTimer = setTimeout(() => { actionMessage.value = ""; }, 3000);
+}
+function closeMenu(restoreFocus = false) {
+  if (!refreshMenu.value?.open) return;
+  refreshMenu.value.open = false;
+  if (restoreFocus) refreshMenu.value.querySelector("summary")?.focus();
+}
+function outsideMenu(event: Event) {
+  if (!refreshMenu.value?.contains(event.target as Node)) closeMenu();
+}
+function refresh(force = false) {
+  closeMenu(force);
+  if (refreshDisabled.value) return;
+  if (apiProvider.value) void accounts.load(apiProvider.value, true);
+  else void desktop.refresh(force);
+}
 function changeSection(name: string) {
+  closeMenu();
+  feedback("");
   section.value = name;
   page.value = 1;
+  main.value?.scrollTo({ top: 0 });
+}
+async function showRequests() {
+  changeSection("健康报告");
+  await nextTick();
+  permissionCenter.value?.reveal();
 }
 function key(event: KeyboardEvent) {
-  if (
-    event.target instanceof HTMLInputElement ||
-    event.target instanceof HTMLSelectElement ||
-    settings.value ||
-    receipt.value ||
-    selectedProject.value
-  )
+  if (event.isComposing || settings.value || receipt.value || selectedProject.value) return;
+  if (event.key === "Escape" && refreshMenu.value?.open) {
+    event.preventDefault();
+    closeMenu(true);
     return;
-  if ((event.ctrlKey || event.metaKey) && /^[1-8]$/.test(event.key)) {
+  }
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (event.key.toLowerCase() === "r") {
+    event.preventDefault();
+    refresh();
+    return;
+  }
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+  if (/^[1-8]$/.test(event.key)) {
     event.preventDefault();
     changeSection(sections[Number(event.key) - 1]!.name);
   }
 }
-onMounted(() => window.addEventListener("keydown", key));
+onMounted(() => {
+  window.addEventListener("keydown", key);
+  document.addEventListener("pointerdown", outsideMenu);
+  document.addEventListener("focusin", outsideMenu);
+});
 onUnmounted(() => {
   window.removeEventListener("keydown", key);
+  document.removeEventListener("pointerdown", outsideMenu);
+  document.removeEventListener("focusin", outsideMenu);
+  clearTimeout(feedbackTimer);
   closeReceipt();
 });
+const receiptBusy = ref(false);
+const receiptSummary = ref("");
+const receiptDate = ref("");
+const receiptError = ref("");
 async function preview() {
-  if (!snapshot.value) return;
+  const source = snapshot.value;
+  if (!source || receiptBusy.value) return;
+  receiptBusy.value = true;
   try {
     closeReceipt();
-    const data = await receiptPNG(snapshot.value);
+    const data = await receiptPNG(source);
+    if (snapshot.value?.dataPath !== source.dataPath || settings.value || selectedProject.value) return;
+    receiptDate.value = source.dailyUsage.at(-1)?.date ?? source.observedAt.slice(0, 10);
+    const from = source.dailyUsage[0]?.date;
+    receiptSummary.value = (from ? from + " 至 " + receiptDate.value : "近 7 天") +
+      " · " + exact(source.lastSevenDays.total) + " Token";
     receiptBytes.value = data;
     receipt.value = URL.createObjectURL(
       new Blob([data as BlobPart], { type: "image/png" }),
     );
   } catch (error) {
     desktop.fail(error);
+  } finally {
+    receiptBusy.value = false;
   }
 }
 function closeReceipt() {
   if (receipt.value) URL.revokeObjectURL(receipt.value);
   receipt.value = null;
   receiptBytes.value = null;
+  receiptError.value = "";
 }
 async function exportReceipt() {
-  if (!receiptBytes.value) return;
+  if (!receiptBytes.value || receiptBusy.value) return;
+  receiptBusy.value = true;
+  receiptError.value = "";
   try {
     const path = await save({
-      defaultPath: `Codex-Health-周用量-${snapshot.value?.dailyUsage.at(-1)?.date}.png`,
+      defaultPath: `Codex-Health-周用量-${receiptDate.value}.png`,
       filters: [{ name: "PNG 图片", extensions: ["png"] }],
     });
     if (!path) return;
     await writeFile(path, receiptBytes.value);
-    state.status = "小票已保存";
     closeReceipt();
+    feedback("小票已保存");
   } catch (error) {
-    desktop.fail(error);
+    receiptError.value = "保存失败，请重新选择保存位置。" + String(error);
+  } finally {
+    receiptBusy.value = false;
   }
 }
 async function addProject() {
@@ -271,10 +375,15 @@ async function addProject() {
   }
 }
 async function removeProject(path: string) {
-  await desktop.updatePreferences({
-    ...state.preferences,
-    followedPaths: state.preferences.followedPaths.filter((p) => p !== path),
-  });
+  try {
+    await desktop.updatePreferences({
+      ...state.preferences,
+      followedPaths: state.preferences.followedPaths.filter((p) => p !== path),
+    });
+    feedback("已取消关注，目录和用量记录仍保留");
+  } catch (error) {
+    desktop.fail(error);
+  }
 }
 async function openProject(path: string) {
   try {
@@ -286,9 +395,9 @@ async function openProject(path: string) {
 async function copy(path: string) {
   try {
     await navigator.clipboard.writeText(path);
-    state.status = "路径已复制";
+    feedback("路径已复制");
   } catch {
-    state.error = "无法复制路径，请选中完整路径后复制。";
+    feedback("无法复制路径，请选中完整路径后复制。");
   }
 }
 async function resets() {
@@ -298,12 +407,12 @@ async function resets() {
   const context = snapshot.value?.contextId;
   try {
     const events = await desktop.command<ResetEvent[]>("get_reset_history");
-    if (snapshot.value?.contextId !== context)
-      throw new Error("账户或目录已变化，请重新查询。");
+    if (snapshot.value?.contextId !== context) return;
     resetEvents.value = events;
+    showAllResets.value = false;
     resetLoaded.value = true;
   } catch (error) {
-    resetError.value = String(error);
+    if (snapshot.value?.contextId === context) resetError.value = String(error);
   } finally {
     resetBusy.value = false;
   }
@@ -327,7 +436,8 @@ function resetTitle(kind: string) {
       <div class="side-label">用量</div>
       <nav aria-label="用量页面">
         <button
-          v-for="item in sections"
+          v-for="(item, index) in sections"
+          :title="item.name + ' · Ctrl+' + (index + 1)"
           :key="item.name"
           :class="{ selected: section === item.name }"
           :aria-current="section === item.name ? 'page' : undefined"
@@ -337,9 +447,9 @@ function resetTitle(kind: string) {
         </button>
       </nav>
       <div class="side-footer">
-        <ShieldCheck :size="15" />本机统计<span v-if="unread" class="unread">{{
-          unread
-        }}</span>
+        <ShieldCheck :size="15" />本机统计
+        <button v-if="unread" class="unread" :aria-label="'查看 ' + unread + ' 条需要关注的权限请求'"
+                title="查看权限请求" @click="showRequests">{{ unread }}</button>
       </div>
     </aside>
     <div class="main">
@@ -349,22 +459,21 @@ function resetTitle(kind: string) {
           <button
             v-if="!apiProvider"
             @click="preview"
-            :disabled="!snapshot || state.busy"
+            :disabled="!snapshot || state.busy || receiptBusy"
             title="导出周用量小票"
           >
             <Receipt :size="17" />导出小票</button
           ><button
-            @click="apiProvider ? accounts.load(apiProvider, true) : desktop.refresh()"
-            :disabled="apiProvider ? accounts.states[apiProvider].busy : !state.preferences.directory || state.busy"
-            :title="apiProvider ? '刷新官方 API' : '刷新本机用量'"
+            @click="refresh()"
+            :disabled="refreshDisabled"
+            :title="apiProvider ? '刷新本页官方 API · Ctrl+R' : '刷新本机用量 · Ctrl+R'"
           >
-            <RefreshCw :size="17" :class="{ spinning: state.busy }" />刷新
+            <RefreshCw :size="17" :class="{ spinning: refreshBusy }" />
+            {{ apiProvider ? '刷新 API' : '刷新' }}
           </button>
-          <details v-if="!apiProvider" class="refresh-menu">
-            <summary aria-label="刷新选项">⌄</summary>
-            <button @click="desktop.refresh(true)" :disabled="state.busy">
-              重新读取全部记录
-            </button>
+          <details v-if="!apiProvider" ref="refreshMenu" class="refresh-menu">
+            <summary aria-label="刷新选项" title="刷新选项">⌄</summary>
+            <button @click="refresh(true)" :disabled="refreshDisabled">重新读取全部记录</button>
           </details>
           <span class="toolbar-rule"></span
           ><button @click="openSettings" title="设置" aria-label="设置">
@@ -372,12 +481,13 @@ function resetTitle(kind: string) {
           </button>
         </div>
       </header>
-      <main>
+      <main ref="main">
         <div v-if="state.error && !apiProvider" class="notice" role="alert">
           {{ state.error }}
-        </div>
-        <div v-if="state.status && !apiProvider" class="notice" role="status">
-          {{ state.status }}
+          <div v-if="snapshot && state.usageFailed && state.preferences.directory && !state.busy" class="actions">
+            <span>当前保留上次读取的结果。</span>
+            <button @click="refresh()">重试读取</button>
+          </div>
         </div>
         <div v-if="state.busy && !apiProvider" class="loading" role="status">
           <RefreshCw :size="14" class="spinning" />正在检查用量文件…
@@ -401,18 +511,20 @@ function resetTitle(kind: string) {
           >
         </div>
         <ApiPanel v-if="apiProvider" :key="apiProvider" :provider="apiProvider" :accounts="accounts" @settings="openApiSettings" />
-        <div v-else-if="!snapshot" class="empty">
+        <template v-else-if="!snapshot">
+          <div class="empty">
           <img
             :src="desktop.icon.value"
             width="76"
             height="76"
             alt="Codex Health"
           />
-          <h2>让每一份用量清晰可见</h2>
+          <h2>{{ state.busy ? "正在读取用量…" : state.preferences.directory
+            ? (state.error ? "目录读取失败" : "等待用量数据") : "选择 Codex 数据目录" }}</h2>
           <p>
             {{
               state.preferences.directory
-                ? "等待当前目录读取结果。"
+                ? (state.error ? "请检查目录权限，或重新选择目录。" : "正在准备当前目录的统计。")
                 : "选择 Codex 主目录或会话目录。"
             }}<br />所有统计在本机完成。
           </p>
@@ -421,47 +533,43 @@ function resetTitle(kind: string) {
             @click="desktop.choose"
             :disabled="state.busy"
           >
-            <FolderOpen :size="17" />选择 Codex 数据目录</button
-          ><small>Windows 通常位于用户目录下的 .codex</small>
-        </div>
+            <FolderOpen :size="17" />{{ state.preferences.directory ? "重新选择目录" : "选择 Codex 数据目录" }}</button>
+          <button v-if="state.preferences.directory && state.error" @click="refresh()" :disabled="state.busy">重试读取</button>
+          <small>Windows 通常位于用户目录下的 .codex</small>
+          </div>
+          <PermissionCenter v-if="section === '健康报告' && state.permissions.length"
+                            ref="permissionCenter" :desktop="desktop" />
+        </template>
         <template v-else
           ><div v-if="snapshot.warnings.length" class="notice">
             {{ snapshot.warnings.join("；") }}
           </div>
-          <template v-if="section === '健康报告'"
-            ><div class="metrics">
+          <template v-if="section === '健康报告'">
+            <div class="metrics quota-strip">
               <div>
-                <label>7 天剩余额度{{ quota.stale && remaining !== null ? ' · 上次记录' : '' }}</label
-                ><strong>{{
-                  remaining === null ? "—" : `${remaining}%`
-                }}</strong
-                ><small v-if="snapshot.sevenDayRate">{{ quota.label }}</small
-                ><small v-if="quota.stale && remaining !== null">等待新采样</small
-                ><progress
-                  v-if="remaining !== null"
-                  :value="remaining"
-                  max="100"
-                /><small>{{
-                  remaining === null
-                    ? snapshot.quotaWaitingMessage
-                    : `重置于 ${new Date(snapshot.sevenDayRate!.resetsAt).toLocaleString()}`
-                }}</small
-                ><small v-if="snapshot.primaryRate?.windowMinutes === 300">
-                  5 小时剩余
-                  {{
-                    primaryQuota.recordedRemaining === null
-                      ? "—"
-                      : `${primaryQuota.recordedRemaining}%`
-                  }} </small
-                ><small v-if="snapshot.primaryRate?.windowMinutes === 300">{{ primaryQuota.label }}</small
-                ><small v-if="snapshot.sparkRate"
-                  >Spark 剩余
-                  {{
-                    sparkQuota.recordedRemaining ?? "—"
-                  }}%</small
-                ><small v-if="snapshot.sparkRate">{{ sparkQuota.label }}</small
-                >
+                <label>7 天剩余额度{{ quota.stale && remaining !== null ? ' · 上次记录' : '' }}</label>
+                <strong>{{ remaining === null ? "—" : remaining + "%" }}</strong>
+                <progress v-if="remaining !== null" :value="remaining" max="100" aria-label="7 天剩余额度" />
+                <small v-if="snapshot.sevenDayRate">{{ quota.label }}</small>
+                <small v-if="remaining !== null && snapshot.sevenDayRate">
+                  重置于 {{ new Date(snapshot.sevenDayRate.resetsAt).toLocaleString() }}
+                </small>
+                <small v-else>{{ snapshot.quotaWaitingMessage || '等待额度采样' }}</small>
               </div>
+              <div v-if="snapshot.primaryRate?.windowMinutes === 300">
+                <label>5 小时剩余额度{{ primaryQuota.stale ? ' · 上次记录' : '' }}</label>
+                <strong>{{ primaryQuota.recordedRemaining === null ? "—" : primaryQuota.recordedRemaining + "%" }}</strong>
+                <progress v-if="primaryQuota.recordedRemaining !== null" :value="primaryQuota.recordedRemaining" max="100" aria-label="5 小时剩余额度" />
+                <small>{{ primaryQuota.label }}</small>
+              </div>
+              <div v-if="snapshot.sparkRate">
+                <label>Spark 剩余额度{{ sparkQuota.stale ? ' · 上次记录' : '' }}</label>
+                <strong>{{ sparkQuota.recordedRemaining === null ? "—" : sparkQuota.recordedRemaining + "%" }}</strong>
+                <progress v-if="sparkQuota.recordedRemaining !== null" :value="sparkQuota.recordedRemaining" max="100" aria-label="Spark 剩余额度" />
+                <small>{{ sparkQuota.label }}</small>
+              </div>
+            </div>
+            <div class="metrics local-stats">
               <div>
                 <label>今日用量</label
                 ><strong>{{ tokens(snapshot.today.total) }}</strong
@@ -489,7 +597,7 @@ function resetTitle(kind: string) {
             </div>
             <section class="flat">
               <div class="section-heading">
-                <h2>使用趋势</h2>
+                <h2><button class="section-link" @click="granularity = 'daily'; changeSection('使用趋势')" title="查看使用趋势">使用趋势 <ChevronRight :size="15" /></button></h2>
                 <small>近 7 天 · Token</small>
               </div>
               <TrendChart :days="snapshot.dailyUsage" />
@@ -497,12 +605,12 @@ function resetTitle(kind: string) {
             <div class="two-columns">
               <section class="flat">
                 <div class="section-heading">
-                  <h2>模型与效率</h2>
+                  <h2><button class="section-link" @click="changeSection('模型与效率')" title="查看模型与效率">模型与效率 <ChevronRight :size="15" /></button></h2>
                   <small>近 7 天</small>
                 </div>
                 <div v-for="m in models.slice(0, 3)" :key="m.name" class="rank">
                   <div>
-                    <span>{{ m.name }}</span
+                    <span :title="m.name">{{ m.name }}</span
                     ><span>{{ tokens(m.tokens) }}</span>
                   </div>
                   <progress
@@ -517,17 +625,17 @@ function resetTitle(kind: string) {
               </section>
               <section class="flat">
                 <div class="section-heading">
-                  <h2>活跃项目</h2>
+                  <h2><button class="section-link" @click="projectRange = 'week'; changeSection('项目与用量')" title="查看项目与用量">活跃项目 <ChevronRight :size="15" /></button></h2>
                   <small>近 7 天</small>
                 </div>
                 <button
                   v-for="p in snapshot.projects.slice(0, 4)"
                   :key="p.name"
                   class="project-row"
-                  @click="selectedProject = p"
+                  @click="selectedPath = p.name"
                 >
                   <Folder :size="16" /><span :title="p.name">{{
-                    projectName(p.name)
+                    labels.get(p.name)
                   }}</span
                   ><small
                     >{{
@@ -558,17 +666,19 @@ function resetTitle(kind: string) {
               </div>
               <div><label>会话</label>{{ snapshot.sessionCount }} 个</div>
             </div>
-            <PermissionCenter :desktop="desktop" />
+            <PermissionCenter ref="permissionCenter" :desktop="desktop" />
           </template>
           <template v-else-if="section === '使用趋势'"
             ><div class="filter-row">
               <div class="segments">
                 <button
+                  :aria-pressed="granularity === 'daily'"
                   :class="{ active: granularity === 'daily' }"
                   @click="granularity = 'daily'"
                 >
                   按天</button
                 ><button
+                  :aria-pressed="granularity === 'hourly'"
                   :class="{ active: granularity === 'hourly' }"
                   @click="granularity = 'hourly'"
                 >
@@ -577,7 +687,7 @@ function resetTitle(kind: string) {
               </div>
               <small
                 >总计
-                {{ tokens(points.reduce((sum, p) => sum + p.tokens, 0)) }}
+                {{ tokens(points.reduce((sum, p) => sum + (p.tokens ?? 0), 0)) }}
                 Token</small
               >
             </div>
@@ -590,7 +700,7 @@ function resetTitle(kind: string) {
                 <small
                   >峰值
                   {{
-                    tokens(Math.max(0, ...points.map((p) => p.tokens)))
+                    tokens(Math.max(0, ...points.map((p) => p.tokens ?? 0)))
                   }}</small
                 >
               </div>
@@ -617,9 +727,16 @@ function resetTitle(kind: string) {
             </div></template
           >
           <template v-else-if="section === '模型与效率'"
-            ><section v-for="m in models" :key="m.name" class="flat">
+            ><div v-if="models.length" class="filter-row">
+              <label for="model-order">排序</label>
+              <select id="model-order" v-model="modelRank">
+                <option v-for="(label, value) in modelRanks" :key="value" :value="value">{{ label }}</option>
+              </select>
+              <small>从高到低 · 样本不足排在最后</small>
+            </div>
+            <section v-for="m in rankedModels" :key="m.name" class="flat">
               <div class="section-heading">
-                <h2><Cpu :size="17" />{{ m.name }}</h2>
+                <h2 class="model-name" :title="m.name"><Cpu :size="17" />{{ m.name }}</h2>
                 <span
                   >{{ Math.round((m.tokens / Math.max(1, modelTotal)) * 100) }}%
                   占比</span
@@ -653,16 +770,13 @@ function resetTitle(kind: string) {
             ><div class="filter-row">
               <div class="segments">
                 <button
-                  v-for="range in [
-                    ['today', '今天'],
-                    ['week', '近 7 天'],
-                    ['month', '近 30 天'],
-                  ]"
-                  :key="range[0]"
-                  :class="{ active: projectRange === range[0] }"
-                  @click="projectRange = range[0]!"
+                  v-for="(label, range) in projectPeriods"
+                  :key="range"
+                  :class="{ active: projectRange === range }"
+                  :aria-pressed="projectRange === range"
+                  @click="projectRange = range"
                 >
-                  {{ range[1] }}
+                  {{ label }}
                 </button>
               </div>
               <label class="check-row"
@@ -680,10 +794,10 @@ function resetTitle(kind: string) {
               :key="p.name"
               class="project-card flat"
             >
-              <button class="project-open" @click="selectedProject = p">
+              <button class="project-open" :title="p.name" @click="selectedPath = p.name">
                 <Folder :size="18" />
                 <div>
-                  <b>{{ fullPaths ? p.name : projectName(p.name) }}</b
+                  <b>{{ fullPaths ? p.name : labels.get(p.name) }}</b
                   ><small
                     >{{ p.sessions }} 个会话 ·
                     {{
@@ -708,6 +822,7 @@ function resetTitle(kind: string) {
                 ><button @click="openProject(p.name)">打开目录</button
                 ><button
                   v-if="state.preferences.followedPaths.includes(p.name)"
+                  title="只取消关注，保留本机目录和用量记录"
                   @click="removeProject(p.name)"
                 >
                   取消关注
@@ -732,11 +847,11 @@ function resetTitle(kind: string) {
                   >
                 </div>
                 <div>
-                  <label>续航预测</label
+                  <label>预计可用时长</label
                   ><strong>{{
                     hours(prediction?.remainingHours ?? null)
                   }}</strong
-                  ><span>{{
+                  ><span class="forecast-verdict" :class="{ warning: prediction?.willExhaust }">{{
                     quota.stale ? "等待新采样后更新预测" : prediction?.remainingHours == null
                       ? "继续使用后会形成预测"
                       : prediction.willExhaust
@@ -756,11 +871,6 @@ function resetTitle(kind: string) {
               <section class="flat">
                 <h2>风险说明</h2>
                 <p>{{ health }}</p>
-                <p>
-                  下次重置：{{
-                    new Date(snapshot.sevenDayRate!.resetsAt).toLocaleString()
-                  }}
-                </p>
                 <p>
                   {{
                     quota.stale ? "当前额度为上次记录，等待新采样后重新计算预测。" : prediction?.windowsUsed.length
@@ -794,17 +904,19 @@ function resetTitle(kind: string) {
               <p v-if="resetError" class="notice" role="alert">
                 {{ resetError }}
               </p>
-              <p v-if="!resetLoaded" class="muted">
+              <p v-if="resetBusy" class="muted" role="status">正在查询重置历史…</p>
+              <p v-else-if="!resetLoaded && !resetError" class="muted">
                 点击后使用所选目录的当前登录向 ChatGPT
                 查询，仅查询，不消耗重置次数。
               </p>
-              <p v-else-if="!resetEvents.length" class="muted">
+              <p v-else-if="resetError && resetEvents.length" class="muted">以下为上次成功查询的记录。</p>
+              <p v-else-if="!resetError && !resetEvents.length" class="muted">
                 过去 30 天没有重置次数记录。
               </p>
               <div
                 v-for="event in showAllResets
                   ? resetEvents
-                  : resetEvents.slice(0, 10)"
+                  : resetEvents.slice(0, resetPreview)"
                 :key="event.id"
                 class="timeline-row"
               >
@@ -814,18 +926,20 @@ function resetTitle(kind: string) {
                 }}</small>
               </div>
               <button
-                v-if="resetEvents.length > 10"
+                v-if="resetEvents.length > resetPreview"
+                :aria-expanded="showAllResets"
                 @click="showAllResets = !showAllResets"
               >
                 {{
                   showAllResets
                     ? "收起"
-                    : `更多（剩余 ${resetEvents.length - 10} 条）`
+                    : `更多（剩余 ${resetEvents.length - resetPreview} 条）`
                 }}
               </button>
             </section>
             <section v-if="snapshot.rateTimeline.length" class="flat">
               <h2>7 天额度周期时间线</h2>
+              <small>根据已采样的周期展示。提前重置无法证明已使用重置卡。</small>
               <div
                 v-for="(cycle, index) in snapshot.rateTimeline.slice(0, 8)"
                 :key="`${cycle.limitId}-${cycle.resetsAt}`"
@@ -853,49 +967,36 @@ function resetTitle(kind: string) {
                     v-for="days in [7, 30]"
                     :key="days"
                     :class="{ active: historyDays === days }"
-                    @click="
-                      historyDays = days;
-                      page = 1;
-                    "
+                    :aria-pressed="historyDays === days"
+                    @click="historyDays = days"
                   >
                     近 {{ days }} 天
                   </button>
                 </div>
-                <select
-                  v-model="historyModel"
-                  @change="page = 1"
-                  aria-label="历史模型"
-                >
-                  <option v-for="m in modelOptions" :key="m">
-                    {{ m }}
-                  </option></select
-                ><select
-                  v-model="historyProject"
-                  @change="page = 1"
-                  aria-label="历史项目"
-                >
-                  <option v-for="p in projectOptions" :key="p" :value="p">
-                    {{ p === "全部" ? p : projectName(p) }}
-                  </option></select
-                ><input
-                  v-model="filter"
-                  @input="page = 1"
-                  placeholder="搜索项目或模型"
-                  aria-label="搜索项目或模型"
-                />
+                <select v-model="historyModel" aria-label="历史模型">
+                  <option :value="null">全部模型</option>
+                  <option v-for="m in modelOptions" :key="m" :value="m">{{ m === '全部模型' ? m + '（名称）' : m }}</option>
+                </select>
+                <select v-model="historyProject" aria-label="历史项目">
+                  <option :value="null">全部项目</option>
+                  <option v-for="p in projectOptions" :key="p" :value="p" :title="p">
+                    {{ labels.get(p) === '全部项目' ? p + '（项目）' : labels.get(p) }}
+                  </option>
+                </select>
+                <input v-model="filter" type="search" placeholder="搜索项目或模型" aria-label="搜索项目或模型" />
               </div>
-              <small
-                >{{ records.length }} 条 ·
-                {{ tokens(recordTotal) }} Token</small
-              >
+              <div class="history-summary" ref="historyTable" tabindex="-1">
+                <small aria-live="polite">{{ records.length }} 条 · {{ tokens(recordTotal) }} Token</small>
+                <button v-if="historyFiltered" @click="clearFilters">清除筛选</button>
+              </div>
               <div class="table-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th>时间</th>
-                      <th>项目</th>
-                      <th>模型</th>
-                      <th>Token</th>
+                      <th scope="col">时间</th>
+                      <th scope="col">项目</th>
+                      <th scope="col">模型</th>
+                      <th scope="col">Token</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -904,7 +1005,7 @@ function resetTitle(kind: string) {
                       :key="`${r.date}-${r.project}-${r.model}`"
                     >
                       <td>{{ new Date(r.date).toLocaleString() }}</td>
-                      <td :title="r.project">{{ projectName(r.project) }}</td>
+                      <td :title="r.project">{{ labels.get(r.project) }}</td>
                       <td>{{ r.model }}</td>
                       <td>{{ tokens(r.tokens) }}</td>
                     </tr>
@@ -912,12 +1013,12 @@ function resetTitle(kind: string) {
                 </table>
               </div>
               <p v-if="!records.length" class="muted">没有符合条件的本地记录</p>
-              <div v-if="records.length > 50" class="pagination">
-                <button :disabled="page <= 1" @click="page--">上一页</button
-                ><small>{{ page }} / {{ Math.ceil(records.length / 50) }}</small
+              <div v-if="maxPage > 1" class="pagination">
+                <button :disabled="page <= 1" @click="goToPage(page - 1)">上一页</button
+                ><small>{{ page }} / {{ maxPage }}</small
                 ><button
-                  :disabled="page * 50 >= records.length"
-                  @click="page++"
+                  :disabled="page >= maxPage"
+                  @click="goToPage(page + 1)"
                 >
                   下一页
                 </button>
@@ -936,20 +1037,25 @@ function resetTitle(kind: string) {
       @api-saved="provider => { if (apiProvider === provider) accounts.load(provider, true); }"
       @close="settings = false"
     />
-    <Modal v-if="receipt" title="周用量小票" @close="closeReceipt"
-      ><div class="receipt-scroll">
+    <Modal v-if="receipt" title="周用量小票" :locked="receiptBusy" @close="!receiptBusy && closeReceipt()">
+      <p class="receipt-total">{{ receiptSummary }}</p>
+      <div class="receipt-scroll">
         <img :src="receipt" alt="纯白周用量小票预览" />
       </div>
-      <button class="primary full-width" @click="exportReceipt">
-        保存 PNG…
+      <p v-if="receiptError" class="notice" role="alert">{{ receiptError }}</p>
+      <button class="primary full-width" :disabled="receiptBusy" @click="exportReceipt">
+        {{ receiptBusy ? "保存中…" : "保存 PNG…" }}
       </button></Modal
     >
     <Modal
       v-if="selectedProject"
-      :title="projectName(selectedProject.name)"
+      :title="labels.get(selectedProject.name) ?? selectedProject.name"
       wide
-      @close="selectedProject = null"
+      @close="selectedPath = null"
       ><p class="path selectable">{{ selectedProject.name }}</p>
+      <p class="muted">{{ projectPeriods[selectedPeriod] }} · 本机用量
+        <span v-if="projectRecords.length > 100"> · 仅显示最近 100 条记录</span>
+      </p>
       <div class="actions">
         <button @click="copy(selectedProject.name)">复制路径</button
         ><button @click="openProject(selectedProject.name)">打开目录</button>
@@ -966,13 +1072,14 @@ function resetTitle(kind: string) {
           <label>记录</label><strong>{{ projectRecords.length }}</strong>
         </div>
       </div>
-      <div class="table-scroll">
+      <p v-if="!projectRecords.length" class="muted">所选时间范围内暂无记录</p>
+      <div v-else class="table-scroll">
         <table>
           <thead>
             <tr>
-              <th>时间</th>
-              <th>模型</th>
-              <th>Token</th>
+              <th scope="col">时间</th>
+              <th scope="col">模型</th>
+              <th scope="col">Token</th>
             </tr>
           </thead>
           <tbody>
@@ -986,7 +1093,7 @@ function resetTitle(kind: string) {
             </tr>
           </tbody>
         </table>
-      </div></Modal
-    >
+      </div></Modal>
+    <div v-if="actionMessage" class="feedback" role="status">{{ actionMessage }}</div>
   </div>
 </template>

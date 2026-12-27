@@ -75,29 +75,39 @@ struct TrendBars: View {
     let samples: [TrendPoint]
     let hourly: Bool
     let maximum: Int
+    @Binding var selectedPoint: TrendPoint?
 
     var body: some View {
         GeometryReader { proxy in
             let slotWidth = proxy.size.width / CGFloat(max(1, samples.count))
-            let labelStep = max(1, Int(ceil(42 / max(1, slotWidth))))
-            HStack(alignment: .bottom, spacing: max(2, slotWidth * 0.16)) {
+            let labelStep = max(1, Int(ceil(52 / max(1, slotWidth))))
+            HStack(alignment: .bottom, spacing: 0) {
                 ForEach(Array(samples.enumerated()), id: \.element.id) { index, point in
                     let showsLabels = index.isMultiple(of: labelStep)
+                    let labelWidth = min(slotWidth * CGFloat(labelStep), 90)
                     let detail = point.formattedDetail
                     VStack(spacing: 7) {
                         Spacer(minLength: 0)
                         Text(showsLabels ? (point.tokens.map(UsageFormatters.tokens) ?? "—") : " ")
                             .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.76)
+                            .frame(width: labelWidth)
                         RoundedRectangle(cornerRadius: 5)
                             .fill(point.tokens == nil ? DashboardPalette.divider : DashboardPalette.ink.opacity(point.tokens == maximum ? 1 : 0.55))
                             .frame(width: min(48, slotWidth * 0.52),
                                    height: point.tokens.map { max(3, proxy.size.height * 0.65 * CGFloat($0) / CGFloat(maximum)) } ?? 1)
                         Text(showsLabels ? point.date.formatted(hourly ? .dateTime.hour() : .dateTime.month().day()) : " ")
                             .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
+                            .minimumScaleFactor(0.76).frame(width: labelWidth)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .help(detail)
+                    .frame(width: slotWidth, height: proxy.size.height, alignment: .bottom)
+                    .background(selectedPoint == point ? DashboardPalette.hover : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(Rectangle())
+                    .onHover { isOver in
+                        if isOver { selectedPoint = point }
+                        else if selectedPoint == point { selectedPoint = nil }
+                    }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(detail)
                 }

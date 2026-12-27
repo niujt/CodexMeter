@@ -63,12 +63,14 @@ struct UsageComparisonView: View {
     }
 
     private func projectDetail(_ project: UsageComparison.Project) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let nameGroups = Dictionary(grouping: report.projects, by: \.name)
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Picker("项目", selection: $projectPath) {
                     ForEach(report.projects) { item in
-                        Text("\(item.name)  \(changeText(item.totals.change))")
-                            .lineLimit(1).tag(item.path).help(item.path)
+                        let distinguish = nameGroups[item.name, default: []].count > 1 && !item.path.isEmpty
+                        Text("\(distinguish ? item.path : item.name)  \(changeText(item.totals.change))")
+                            .lineLimit(1).truncationMode(.middle).tag(item.path).help(item.path)
                     }
                 }
                 .frame(maxWidth: 340, alignment: .leading)

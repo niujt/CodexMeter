@@ -3,17 +3,20 @@ import SwiftUI
 @MainActor
 struct PermissionCenterView: View {
     let store: PermissionStore
+    var showsHeader = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("最近权限请求", systemImage: "exclamationmark.shield")
-                    .font(.callout.weight(.semibold))
-                Spacer()
-                if store.newCount > 0 {
-                    Text("需要关注 \(store.newCount)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+            if showsHeader {
+                HStack {
+                    Label("最近权限请求", systemImage: "exclamationmark.shield")
+                        .font(.callout.weight(.semibold))
+                    Spacer()
+                    if store.newCount > 0 {
+                        Text("需要关注 \(store.newCount)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
 
@@ -39,6 +42,7 @@ struct PermissionCenterView: View {
                     Button("全部已读") { store.markAllSeen() }
                         .buttonStyle(.bordered)
                         .disabled(store.newCount == 0)
+                        .help("将所有提醒标为已读，不会批准或拒绝权限申请")
                     Spacer()
                 }
                 .controlSize(.small)
@@ -64,12 +68,13 @@ private struct PermissionEventRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("打开 Codex 并将此条标为已读")
             .accessibilityHint("打开 Codex，并将这条提醒标为已读")
             Button {
                 store.dismiss(event.eventId)
             } label: {
                 Image(systemName: "xmark")
-                    .frame(width: 22, height: 22)
+                    .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -119,6 +124,18 @@ struct PermissionSettingsSection: View {
     @AppStorage(PermissionPreferences.retentionHoursKey) private var retentionHours = 24
     @State private var service = PermissionAttentionService.shared
     @State private var showUninstallConfirmation = false
+    @State private var showClearConfirmation = false
+    @State private var showStopSavingConfirmation = false
+
+    private var retentionSelection: Binding<Int> {
+        Binding(get: { retentionHours }, set: { value in
+            if value == 0 && retentionHours != 0 {
+                showStopSavingConfirmation = true
+            } else {
+                retentionHours = value
+            }
+        })
+    }
 
     var body: some View {
         Section("Codex 权限提醒") {
@@ -147,11 +164,18 @@ struct PermissionSettingsSection: View {
             Toggle("提示音", isOn: $soundEnabled)
             Toggle("在通知中显示脱敏操作摘要", isOn: $showPreview)
 
-            Picker("最近记录保留", selection: $retentionHours) {
+            Picker("最近记录保留", selection: retentionSelection) {
                 Text("1 小时").tag(1)
                 Text("24 小时").tag(24)
                 Text("3 天").tag(72)
                 Text("不保存").tag(0)
+            }
+            .confirmationDialog("停止保存权限提醒？", isPresented: $showStopSavingConfirmation,
+                                titleVisibility: .visible) {
+                Button("停止保存并清除历史", role: .destructive) { retentionHours = 0 }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("当前目录中已保存的提醒将被清除。新提醒只在内存中保留最多 5 分钟，Codex 会话不受影响。")
             }
 
             Text("PermissionRequest 只表示 Codex 进入权限流程，可能由 Auto Review 继续处理；本应用不会自动允许或拒绝。")
@@ -170,14 +194,21 @@ struct PermissionSettingsSection: View {
                     .disabled(!service.canInstallHook)
                 Button("发送测试提醒") { service.sendTestEvent() }
                 Button("通知设置") { service.openNotificationSettings() }
-                Spacer()
-                Button("卸载 Hook", role: .destructive) { showUninstallConfirmation = true }
-                    .disabled(!service.canInstallHook)
             }
             .controlSize(.small)
 
-            Button("清除权限提醒历史", role: .destructive) {
-                PermissionStore.shared.clearHistory()
+            HStack {
+                Button("卸载 Hook", role: .destructive) { showUninstallConfirmation = true }
+                    .disabled(!service.canInstallHook)
+                Spacer()
+                Button("清除权限提醒历史", role: .destructive) { showClearConfirmation = true }
+                    .confirmationDialog("清除本机的权限提醒历史？", isPresented: $showClearConfirmation,
+                                        titleVisibility: .visible) {
+                        Button("清除历史", role: .destructive) { PermissionStore.shared.clearHistory() }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("所有已读和未读的提醒记录都将被清除，无法恢复。Codex 会话和权限 Hook 不受影响。")
+                    }
             }
             .controlSize(.small)
         }

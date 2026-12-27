@@ -7,6 +7,7 @@ import Observation
 final class DashboardViewState {
     var projectRange = ProjectRange.sevenDays
     var projectSearch = ""
+    var unfollowedPath: String?
     var showsFullProjectPaths = false
     var trendGranularity = TrendGranularity.daily
     var historyRange = HistoryRange.thirtyDays
@@ -16,6 +17,16 @@ final class DashboardViewState {
 
     @ObservationIgnored private var historyContextID: String?
     @ObservationIgnored private var hasHistoryContext = false
+
+    var historyHasFilters: Bool {
+        historyRange != .thirtyDays || historyModel != nil || historyProject != nil
+    }
+
+    func clearHistoryFilters() {
+        historyRange = .thirtyDays
+        historyModel = nil
+        historyProject = nil
+    }
 
     /// Observe from the dashboard root, including while another page is visible.
     func synchronizeHistoryContext(_ contextID: String?) {

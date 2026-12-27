@@ -34,6 +34,7 @@ struct TrendChartPicker: View {
         .pickerStyle(.menu)
         .labelsHidden()
         .frame(width: 120)
+        .accessibilityLabel("图表类型")
         .help("选择趋势图，默认为柱状图")
     }
 }
@@ -43,20 +44,57 @@ struct UsageTrendChart: View {
     let hourly: Bool
     let style: TrendChartStyle
 
+    @State private var selectedPoint: TrendPoint?
+    @FocusState private var focused: Bool
+
     var body: some View {
         if let maximum = samples.lazy.compactMap(\.tokens).max() {
-            if style == .bars {
-                TrendBars(samples: samples, hourly: hourly, maximum: max(1, maximum))
-            } else {
-                ContinuousTrendChart(
-                    samples: samples, segments: TrendSeries.contiguousSegments(samples),
-                    maximum: max(1, maximum), hourly: hourly, style: style
-                )
+            Group {
+                if style == .bars {
+                    TrendBars(samples: samples, hourly: hourly, maximum: max(1, maximum), selectedPoint: $selectedPoint)
+                } else {
+                    ContinuousTrendChart(
+                        samples: samples, segments: TrendSeries.contiguousSegments(samples),
+                        maximum: max(1, maximum), hourly: hourly, style: style, hovered: $selectedPoint
+                    )
+                }
+            }
+            .focusable()
+            .focused($focused)
+            .onKeyPress(.leftArrow) { move(-1) }
+            .onKeyPress(.rightArrow) { move(1) }
+            .onKeyPress(.escape) {
+                guard selectedPoint != nil else { return .ignored }
+                selectedPoint = nil
+                return .handled
+            }
+            .onChange(of: focused) { _, value in if !value { selectedPoint = nil } }
+            .onChange(of: style) { _, _ in selectedPoint = nil }
+            .onChange(of: samples) { _, _ in selectedPoint = nil }
+            .accessibilityHint("使用左右方向键查看每个时段的用量")
+            .overlay(alignment: .topTrailing) {
+                if let selectedPoint {
+                    Text(selectedPoint.formattedDetail)
+                        .font(.caption.monospacedDigit()).padding(7)
+                        .background(DashboardPalette.surface, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(DashboardPalette.divider))
+                        .allowsHitTesting(false)
+                }
             }
         } else {
             ContentUnavailableView("暂无已记录用量", systemImage: "chart.bar.xaxis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func move(_ offset: Int) -> KeyPress.Result {
+        guard !samples.isEmpty else { return .ignored }
+        if let selectedPoint, let index = samples.firstIndex(of: selectedPoint) {
+            self.selectedPoint = samples[max(0, min(samples.count - 1, index + offset))]
+        } else {
+            selectedPoint = offset < 0 ? samples.last : samples.first
+        }
+        return .handled
     }
 }
 
@@ -66,7 +104,7 @@ private struct ContinuousTrendChart: View {
     let maximum: Int
     let hourly: Bool
     let style: TrendChartStyle
-    @State private var hovered: TrendPoint?
+    @Binding var hovered: TrendPoint?
 
     private var domain: ClosedRange<Date> {
         let first = samples.first?.date ?? .now
@@ -148,17 +186,6 @@ private struct ContinuousTrendChart: View {
                     }
             }
         }
-        .overlay(alignment: .topTrailing) {
-            if let hovered {
-                Text(hovered.formattedDetail)
-                    .font(.caption2).padding(6)
-                    .background(DashboardPalette.surface, in: RoundedRectangle(cornerRadius: 6))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .onChange(of: style) { _, _ in hovered = nil }
-        .onChange(of: samples) { _, _ in hovered = nil }
         .accessibilityLabel(style.title)
         .accessibilityValue("已记录 \(segments.reduce(0) { $0 + $1.count }) 个时间段，缺少记录的时间段保留空白")
     }

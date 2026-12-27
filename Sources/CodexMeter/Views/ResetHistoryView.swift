@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ResetHistoryView: View {
     let store: UsageStore
+    private let previewCount = 2
     @State private var showsAllEvents = false
 
     private var history: ResetHistoryStore { store.resetHistory }
@@ -54,7 +55,7 @@ struct ResetHistoryView: View {
                 Text("\(history.hasSavedHistory ? "本地已保存" : "当前已读取") \(history.events.count) 条 · 最近同步 \(checkedAt.formatted(.dateTime.month().day().hour().minute()))")
                     .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
             }
-            ForEach(Array(history.events.prefix(showsAllEvents ? history.events.count : 10))) { event in
+            ForEach(Array(history.events.prefix(showsAllEvents ? history.events.count : previewCount))) { event in
                 HStack {
                     Text(event.title).font(.callout)
                     Spacer()
@@ -64,10 +65,10 @@ struct ResetHistoryView: View {
                 .padding(.vertical, 5)
                 FlatDivider()
             }
-            if history.events.count > 10 {
-                Button(showsAllEvents ? "收起" : "更多（剩余 \(history.events.count - 10) 条）") {
+            if history.events.count > previewCount {
+                Button(showsAllEvents ? "收起" : "更多（剩余 \(history.events.count - previewCount) 条）") {
                     showsAllEvents.toggle()
-                }.buttonStyle(.plain).foregroundStyle(DashboardPalette.secondaryInk)
+                }.buttonStyle(.borderless).help("展开或收起重置卡历史记录")
             }
         }
         .task(id: store.context?.id) {

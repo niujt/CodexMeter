@@ -11,8 +11,12 @@ struct AppUpdateSection: View {
                 updater.checkForUpdates()
             }
             .disabled(!updater.canCheckForUpdates)
+            .help("检查可用版本，下载与安装由你确认")
             if let error = updater.errorMessage {
                 Text(error).foregroundStyle(DashboardPalette.secondaryInk)
+            } else if !updater.canCheckForUpdates {
+                Text("正在处理更新，请在更新窗口查看进度。")
+                    .foregroundStyle(DashboardPalette.secondaryInk)
             } else {
                 Text("发现新版后可直接下载，并安装与重启应用。")
                     .foregroundStyle(DashboardPalette.secondaryInk)

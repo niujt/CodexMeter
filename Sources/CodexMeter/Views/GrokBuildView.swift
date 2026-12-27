@@ -28,8 +28,12 @@ struct GrokBuildView: View {
                     if store.grokLoading { ProgressView().controlSize(.small) }
                     Button { Task { await store.refresh(userInitiated: true) } } label: {
                         Label("刷新额度", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                    }.disabled(store.grokLoading)
+                    }
+                    .disabled(store.grokLoading)
+                    .help("刷新 Cursor 账户的共享额度")
                 }
+                Text("Grok 与 Composer 共用此额度。")
+                    .font(.callout).foregroundStyle(.secondary)
                 if let remaining = sample.recordedRemaining, let percent = sample.recordedPercent {
                     HStack(alignment: .firstTextBaseline) {
                         Text("剩余 \(remaining)%").font(expanded ? .largeTitle.bold() : .title2.bold())
@@ -48,9 +52,8 @@ struct GrokBuildView: View {
                 Button(sample.recordedRemaining == nil ? "登录 Cursor 网页" : "管理网页登录") {
                     GrokLoginWindow.shared.open(store: store)
                 }
-                if expanded {
-                    Text("Grok 与 Composer 共用此额度。").foregroundStyle(.secondary)
-                }
+                .buttonStyle(.bordered)
+                .help("在应用内打开 Cursor 网页，登录或管理当前账户")
             }
         }
     }
