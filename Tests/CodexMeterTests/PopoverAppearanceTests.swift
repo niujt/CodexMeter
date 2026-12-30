@@ -158,6 +158,28 @@ struct PopoverAppearanceTests {
         }
     }
 
+    @Test func remainingQuotaArcUsesTrafficLightColorsInBothThemes() throws {
+        let now = Date.now
+        let cases: [(remaining: Int, hue: ClosedRange<CGFloat>)] = [
+            (84, 0.30...0.45), (50, 0.10...0.18), (20, 0.10...0.18), (19, 0...0.05)
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            for item in cases {
+                let sample = QuotaSampleState(percent: Double(100 - item.remaining), sampledAt: now,
+                                              resetsAt: now.addingTimeInterval(3600), now: now)
+                let ring = QuotaGauge(sample: sample, diameter: 74, caption: "7 天剩余")
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: ring)
+                renderer.scale = 2
+                let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+                // Sample the arc at 12 o'clock, away from the warning icon and the number.
+                let color = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 5)?.usingColorSpace(.sRGB))
+                #expect(color.saturationComponent > 0.5)
+                #expect(item.hue.contains(color.hueComponent))
+            }
+        }
+    }
+
     @Test func increasedContrastSurvivesThemeOverride() throws {
         let system = try #require(NSAppearance(named: .accessibilityHighContrastAqua))
         // Some macOS versions canonicalize accessibility names to Aqua when

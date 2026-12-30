@@ -3,8 +3,7 @@ import SwiftUI
 
 /// Shared by the Mac app and WidgetKit extension; light colors match the UI palette.
 enum DashboardPalette {
-    // Navigation, charts and controls use only neutral tones. Reserve color for
-    // small status cues so it never competes with the usage figures.
+    // Reserve color for the remaining-quota arc and small status cues.
     static let ink = adaptive(light: 0x191919, dark: 0xF5F5F5)
     static let secondaryInk = adaptive(light: 0x626262, dark: 0xB5B5B5)
     static let accent = adaptive(light: 0x262626, dark: 0xE8E8E8)
@@ -20,7 +19,16 @@ enum DashboardPalette {
     static let popoverBackground = surface
     static let popoverSecondaryInk = secondaryInk
 
-    // The source uses traffic-light categories. Positive tips use blue.
+    // Only the quota ring uses traffic-light colors. Positive tips stay blue.
+    static func quotaRingColor(_ tint: QuotaRemainingTint) -> Color {
+        switch tint {
+        case .unknown: secondaryInk
+        case .green: adaptive(light: 0x188848, dark: 0x50D982)
+        case .yellow: adaptive(light: 0xB88900, dark: 0xFFD34D)
+        case .red: adaptive(light: 0xD63B35, dark: 0xFF6961)
+        }
+    }
+
     static func quotaColor(_ tint: QuotaRemainingTint) -> Color {
         Color(nsColor: quotaNSColor(tint))
     }
@@ -62,13 +70,15 @@ struct QuotaGauge: View {
 
     var body: some View {
         let line: CGFloat = diameter >= 90 ? 8 : 5
-        let tone = stale ? DashboardPalette.secondaryInk : DashboardPalette.ink
+        let tone = DashboardPalette.quotaRingColor(sample.remainingTint)
         let number = sample.recordedRemaining.map { "\($0)%" } ?? "—"
         ZStack {
-            Circle().strokeBorder(.primary.opacity(0.10), lineWidth: line)
+            Circle().strokeBorder(sample.recordedPercent == 100 ? tone.opacity(0.35) : Color.primary.opacity(0.10),
+                                  lineWidth: line)
             if let percent = sample.recordedPercent, percent < 100 {
                 Circle().inset(by: line / 2).trim(from: 0, to: (100 - percent) / 100)
-                    .stroke(tone, style: StrokeStyle(lineWidth: line, lineCap: .round, dash: stale ? [3, line + 3] : []))
+                    .stroke(tone.opacity(stale ? 0.65 : 1),
+                            style: StrokeStyle(lineWidth: line, lineCap: .round, dash: stale ? [3, line + 3] : []))
                     .rotationEffect(.degrees(-90))
             }
             VStack(spacing: 1) {
