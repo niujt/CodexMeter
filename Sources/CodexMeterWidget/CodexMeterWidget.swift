@@ -75,8 +75,20 @@ struct CodexMeterWidgetView: View {
         Group {
             if let usage = entry.usage {
                 let quota = WidgetQuotaPresentation(usage: usage, at: entry.date)
-                if usage.isGrokBuild == true {
-                    smallContent(quota, incomplete: false).frame(maxWidth: .infinity)
+                if usage.isGrokBuild == true && family == .systemMedium {
+                    HStack(spacing: 18) {
+                        quotaRing(quota, size: 96)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(quota.title).font(.headline).accessibilityHidden(true)
+                                statusIcon(quota)
+                            }
+                            quotaDetails(quota)
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if usage.isGrokBuild == true {
+                    smallContent(quota, incomplete: false)
                 } else if family == .systemSmall {
                     smallContent(quota, incomplete: usage.sourceIncomplete == true)
                 } else {
@@ -88,7 +100,10 @@ struct CodexMeterWidgetView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(.primary)
-        .containerBackground(.background, for: .widget)
+        .containerBackground(for: .widget) {
+            LinearGradient(colors: [DashboardPalette.surface, DashboardPalette.canvas],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
     }
 
     private func smallContent(_ quota: WidgetQuotaPresentation, incomplete: Bool) -> some View {
@@ -116,7 +131,7 @@ struct CodexMeterWidgetView: View {
     private func mediumContent(_ usage: WidgetUsageData, quota: WidgetQuotaPresentation) -> some View {
         let status = quota.status
         let incomplete = usage.sourceIncomplete == true
-        return HStack(alignment: .top, spacing: 16) {
+        return HStack(alignment: .center, spacing: 12) {
             VStack(spacing: 4) {
                 HStack(spacing: 4) {
                     Text(quota.title)
@@ -136,9 +151,11 @@ struct CodexMeterWidgetView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
             }
-            .frame(width: 106)
+            .frame(width: 113)
 
-            VStack(alignment: .leading, spacing: 10) {
+            Divider().padding(.vertical, 6)
+
+            VStack(alignment: .leading, spacing: 7) {
                 if incomplete {
                     sourceIncompleteNotice
                 } else {
@@ -146,8 +163,14 @@ struct CodexMeterWidgetView: View {
                 }
 
                 if incomplete || usage.hasCurrentTokenTotals(at: entry.date) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("今天").font(.caption).foregroundStyle(.secondary)
+                        Text(incomplete ? "—" : compact(usage.todayTokens))
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
+                            .accessibilityLabel(incomplete ? "统计未完整读取" : "\(usage.todayTokens.formatted()) Token")
+                    }
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        metric("今天", incomplete ? nil : usage.todayTokens)
                         metric("近 7 天", incomplete ? nil : usage.weekTokens)
                         metric("本月", incomplete ? nil : usage.monthTokens)
                     }
@@ -159,7 +182,7 @@ struct CodexMeterWidgetView: View {
                 }
 
                 contextSummary(usage, incomplete: incomplete)
-                    .padding(.top, 12)
+                    .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -229,21 +252,7 @@ struct CodexMeterWidgetView: View {
     }
 
     private func quotaRing(_ quota: WidgetQuotaPresentation, size: CGFloat) -> some View {
-        ZStack {
-            Circle().stroke(.secondary.opacity(0.13), lineWidth: 6)
-            if let remaining = quota.remainingFraction, remaining > 0 {
-                Circle().trim(from: 0, to: remaining)
-                    .stroke(quota.color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            Text(quota.remainingText)
-                .font(.system(size: size < 70 ? 23 : 27, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.55)
-                .padding(5)
-        }
-        .padding(3)
-        .frame(width: size, height: size)
+        QuotaGauge(sample: quota.sample, diameter: size, sourceIsStale: quota.sourceIsStale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quota.title)
         .accessibilityValue(quota.remainingFraction == nil ? quota.status.help : "\(quota.remainingText)。\(quota.status.help)")
@@ -252,7 +261,7 @@ struct CodexMeterWidgetView: View {
     private func statusIcon(_ quota: WidgetQuotaPresentation) -> some View {
         Image(systemName: quota.status.symbol)
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(quota.status == .low ? quota.color : .secondary)
+            .foregroundStyle(quota.status == .low || quota.status == .recorded ? quota.color : .secondary)
             .accessibilityHidden(true)
             .help(quota.status.help)
     }
@@ -289,11 +298,11 @@ struct CodexMeterWidgetView: View {
                 GeometryReader { proxy in
                     Capsule().fill(.secondary.opacity(0.13))
                         .overlay(alignment: .leading) {
-                            Capsule().fill(.secondary.opacity(0.55))
+                            Capsule().fill(DashboardPalette.progress)
                                 .frame(width: proxy.size.width * min(1, fraction))
                         }
                 }
-                .frame(height: 3)
+                .frame(height: 4)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("上下文")
@@ -368,7 +377,7 @@ private struct WidgetQuotaPresentation {
         }
         title = usage.isGrokBuild == true ? "Grok Build · " + statusTitle : statusTitle
         let tint = sample.remainingTint
-        color = tint == .unknown ? .secondary : DashboardPalette.quotaColor(tint)
+        color = tint == .unknown || status == .stale ? .secondary : DashboardPalette.quotaColor(tint)
         runway = sourceIsStale ? .waiting : QuotaRunway.evaluate(sample: sample, windowMinutes: usage.rateWindowMinutes,
                                                                measuredVelocity: usage.quotaVelocity)
     }

@@ -3,29 +3,40 @@ import SwiftUI
 struct DesktopWidgetView: View {
     let store: UsageStore
     let dismiss: () -> Void
+    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system.rawValue
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        content
+            .background(DashboardPalette.canvas, in: shape)
+            .overlay(shape.strokeBorder(DashboardPalette.divider))
+            .preferredColorScheme((AppAppearance(rawValue: appearance) ?? .system).colorScheme)
+    }
+
+    @ViewBuilder private var content: some View {
         if store.usesGrok {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("Grok Build").font(.headline)
                     Spacer()
-                    Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.plain)
+                    Button(action: dismiss) { Image(systemName: "xmark").frame(width: 24, height: 24) }
+                        .buttonStyle(.plain).accessibilityLabel("隐藏桌面悬浮窗")
                 }
-                GrokBuildView(store: store)
+                ScrollView { GrokBuildView(store: store) }.scrollBounceBehavior(.basedOnSize)
             }.padding(16).frame(width: 300, height: 320, alignment: .topLeading)
                 .foregroundStyle(DashboardPalette.ink)
-                .tint(DashboardPalette.ink)
-                .modifier(PeripheralGlass(cornerRadius: 20))
+                .tint(DashboardPalette.accent)
         } else {
-            codexWidget
+            TimelineView(.explicit([Date.now] + store.snapshot.quotaDisplayDeadlines)) { _ in
+                codexWidget
+            }
         }
     }
 
     private var codexWidget: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label("Codex Health", systemImage: "gauge.with.dots.needle.33percent")
+                Label("Codex Health", systemImage: "waveform.path.ecg").foregroundStyle(DashboardPalette.accent)
                     .font(.headline)
                 Spacer()
                 Button(action: dismiss) {
@@ -34,8 +45,13 @@ struct DesktopWidgetView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(DashboardPalette.secondaryInk)
-                .help("隐藏桌面小组件")
+                .accessibilityLabel("隐藏桌面悬浮窗").help("隐藏桌面悬浮窗")
             }
+
+            MenuQuotaSummary(snapshot: store.snapshot, velocity: store.measuredVelocity?.percentPerHour,
+                             showsOtherQuotas: false)
+                .padding(10)
+                .background(DashboardPalette.surface.opacity(0.72), in: RoundedRectangle(cornerRadius: 12))
 
             HStack(spacing: 8) {
                 Metric(title: "今天", value: UsageFormatters.tokens(store.snapshot.today.total))
@@ -43,20 +59,7 @@ struct DesktopWidgetView: View {
                 Metric(title: "本月", value: UsageFormatters.tokens(store.snapshot.thisMonth.total))
             }
 
-            QuotaSampleView(title: "7 天剩余额度", window: store.snapshot.sevenDayRate,
-                            sampledAt: store.snapshot.mainRateSampledAt, numberSize: 28,
-                            showsResetTime: true, compactMetadata: true)
-
-            if let rate = store.snapshot.sevenDayRate {
-                let now = Date.now
-                let forecast = store.snapshot.quotaRunway(measuredVelocity: store.measuredVelocity?.percentPerHour, at: now)
-                if case let .estimated(hours, _) = forecast {
-                    let estimate = RunwayProjection(hours: hours, now: now, reset: rate.resetsAt)
-                    Text(RunwayProjection.days(hours) + "（每天 10 小时）· " + estimate.difference)
-                        .font(.caption).lineLimit(1).minimumScaleFactor(0.82)
-                }
-            }
-
+            FlatDivider()
             if store.snapshot.contextWindow > 0 {
                 HStack {
                     Text("当前上下文")
@@ -66,6 +69,8 @@ struct DesktopWidgetView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(DashboardPalette.secondaryInk)
+                ProgressView(value: min(1, max(0, Double(store.snapshot.currentContextUsed) / Double(store.snapshot.contextWindow))))
+                    .accessibilityLabel("当前上下文占比")
             }
 
             Spacer(minLength: 0)
@@ -90,9 +95,8 @@ struct DesktopWidgetView: View {
         .padding(16)
         .frame(width: 300, height: 320, alignment: .topLeading)
         .foregroundStyle(DashboardPalette.ink)
-        .tint(DashboardPalette.ink)
+        .tint(DashboardPalette.accent)
         .progressViewStyle(FlatProgressStyle())
-        .modifier(PeripheralGlass(cornerRadius: 20))
     }
 
 }
@@ -107,8 +111,8 @@ private struct Metric: View {
                 .font(.caption2)
                 .foregroundStyle(DashboardPalette.secondaryInk)
             Text(value)
-                .font(.headline)
-                .monospacedDigit()
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 3)

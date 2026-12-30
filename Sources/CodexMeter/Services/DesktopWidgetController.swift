@@ -1,12 +1,16 @@
 import AppKit
+import Observation
 import SwiftUI
 
 @MainActor
+@Observable
 final class DesktopWidgetController {
-    private var panel: NSPanel?
+    static let shared = DesktopWidgetController()
+    @ObservationIgnored private var panel: NSPanel?
+    private(set) var isVisible = false
 
     func toggle(store: UsageStore) {
-        if panel?.isVisible == true {
+        if isVisible {
             hide()
         } else {
             show(store: store)
@@ -16,6 +20,7 @@ final class DesktopWidgetController {
     func show(store: UsageStore) {
         if let panel {
             panel.makeKeyAndOrderFront(nil)
+            isVisible = true
             return
         }
 
@@ -40,10 +45,12 @@ final class DesktopWidgetController {
         )
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
+        isVisible = true
         Task { await store.refreshIfNeeded() }
     }
 
     func hide() {
         panel?.orderOut(nil)
+        isVisible = false
     }
 }

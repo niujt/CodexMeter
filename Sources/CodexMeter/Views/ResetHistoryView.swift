@@ -14,10 +14,10 @@ struct ResetHistoryView: View {
                 if let balance = history.balance {
                     Text("剩余 \(balance.availableCount) 张")
                         .font(.callout.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(DashboardPalette.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.10), in: Capsule())
+                        .background(DashboardPalette.accent.opacity(0.10), in: Capsule())
                     if balance.availableCount > 0 {
                         expirationLabel(balance)
                             .font(.callout.monospacedDigit())
@@ -30,7 +30,11 @@ struct ResetHistoryView: View {
                 }
                 Spacer()
                 Button(history.isLoading ? "读取中…" : "刷新记录") {
-                    Task { await refresh(force: true) }
+                    Task {
+                        store.synchronizeContext()
+                        await history.refresh(context: store.context, force: true)
+                        showsAllEvents = false
+                    }
                 }
                 .disabled(history.isLoading || store.context?.quotaScope == nil)
             }
@@ -71,22 +75,11 @@ struct ResetHistoryView: View {
                 }.buttonStyle(.borderless).help("展开或收起重置卡历史记录")
             }
         }
-        .task(id: store.context?.id) {
-            showsAllEvents = false
-            await refresh()
-        }
     }
 
     private func expirationLabel(_ balance: ResetCardBalance) -> Text {
         guard let date = balance.nextExpiration else { return Text("到期时间未知") }
         let stamp = date.formatted(.dateTime.year().month().day().hour().minute().timeZone())
         return balance.availableCount == 1 ? Text("\(stamp) 到期") : Text("最早于 \(stamp) 到期")
-    }
-
-    @MainActor
-    private func refresh(force: Bool = false) async {
-        store.synchronizeContext()
-        await history.refresh(context: store.context, force: force)
-        if force { showsAllEvents = false }
     }
 }

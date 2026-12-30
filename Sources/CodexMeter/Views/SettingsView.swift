@@ -115,7 +115,7 @@ struct SettingsView: View {
                                 .frame(height: 19)
                             Text(item.title).font(.caption.weight(selected ? .semibold : .medium))
                         }
-                        .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.secondaryInk)
+                        .foregroundStyle(selected ? DashboardPalette.accent : DashboardPalette.secondaryInk)
                         .frame(width: 68, height: 54)
                         .contentShape(Rectangle())
                     }
@@ -139,7 +139,7 @@ struct SettingsView: View {
         }
         .frame(width: 622, height: 516)
         .foregroundStyle(DashboardPalette.ink)
-        .tint(DashboardPalette.ink)
+        .tint(DashboardPalette.accent)
         .preferredColorScheme(appearanceMode.colorScheme)
         .onAppear {
             if AppIconStyle(rawValue: iconStyle) == nil { iconStyle = AppIconStyle.flat.rawValue }
@@ -167,7 +167,6 @@ struct SettingsView: View {
                 PermissionSettingsSection()
             }
             .formStyle(.grouped)
-            .tint(DashboardPalette.quotaColor(.green))
             .scrollContentBackground(.hidden)
         case "api":
             APISettingsView(accounts: accounts)
@@ -206,6 +205,14 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                 }
 
+                Section("菜单栏与桌面") {
+                    Toggle("显示额度百分比", isOn: $showMenuBarPercentage)
+                    Text("实线越长，剩余额度越多。虚线表示上次采样，三点表示暂无有效额度。")
+                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                    FloatingSummaryButton(store: store)
+                        .help("临时显示可拖动的用量摘要，关闭后可以从菜单栏重新打开")
+                }
+
                 Section("刷新") {
                     Picker("自动刷新", selection: $refreshInterval) {
                         Text("每 5 分钟").tag(300.0)
@@ -213,12 +220,6 @@ struct SettingsView: View {
                         Text("每 30 分钟").tag(1_800.0)
                     }
                     Text("前台按所选间隔刷新。界面隐藏或被遮挡时由系统调度，间隔至少 15 分钟，低电量时至少 30 分钟。温度较高时继续降频。打开摘要或手动刷新会按需检查并复用缓存。")
-                        .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                }
-
-                Section("菜单栏") {
-                    Toggle("显示额度百分比", isOn: $showMenuBarPercentage)
-                    Text("实线越长，剩余额度越多。虚线表示上次采样，三点表示暂无有效额度。")
                         .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                 }
 
@@ -243,7 +244,6 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
-            .tint(DashboardPalette.quotaColor(.green))
             .scrollContentBackground(.hidden)
         }
     }

@@ -86,6 +86,8 @@ struct TrendBars: View {
                     let showsLabels = index.isMultiple(of: labelStep)
                     let labelWidth = min(slotWidth * CGFloat(labelStep), 90)
                     let detail = point.formattedDetail
+                    let day = point.date.formatted(.dateTime.month(.defaultDigits).day())
+                    let label = hourly ? point.date.formatted(.dateTime.hour()) : day
                     VStack(spacing: 7) {
                         Spacer(minLength: 0)
                         Text(showsLabels ? (point.tokens.map(UsageFormatters.tokens) ?? "—") : " ")
@@ -93,21 +95,22 @@ struct TrendBars: View {
                             .lineLimit(1).minimumScaleFactor(0.76)
                             .frame(width: labelWidth)
                         RoundedRectangle(cornerRadius: 5)
-                            .fill(point.tokens == nil ? DashboardPalette.divider : DashboardPalette.ink.opacity(point.tokens == maximum ? 1 : 0.55))
+                            .fill(point.tokens == nil ? DashboardPalette.divider : DashboardPalette.chart.opacity(selectedPoint == point || point.tokens == maximum ? 1 : 0.54))
                             .frame(width: min(48, slotWidth * 0.52),
                                    height: point.tokens.map { max(3, proxy.size.height * 0.65 * CGFloat($0) / CGFloat(maximum)) } ?? 1)
-                        Text(showsLabels ? point.date.formatted(hourly ? .dateTime.hour() : .dateTime.month().day()) : " ")
+                        Text(showsLabels ? label : " ")
                             .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
-                            .minimumScaleFactor(0.76).frame(width: labelWidth)
+                            .minimumScaleFactor(0.76).frame(width: max(1, labelWidth - 5))
                     }
                     .frame(width: slotWidth, height: proxy.size.height, alignment: .bottom)
-                    .background(selectedPoint == point ? DashboardPalette.hover : Color.clear,
+                    .background(selectedPoint == point ? DashboardPalette.selection : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 5))
                     .contentShape(Rectangle())
                     .onHover { isOver in
                         if isOver { selectedPoint = point }
                         else if selectedPoint == point { selectedPoint = nil }
                     }
+                    .help(detail)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(detail)
                 }

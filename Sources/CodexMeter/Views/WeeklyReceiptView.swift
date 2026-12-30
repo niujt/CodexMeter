@@ -64,6 +64,7 @@ private struct WeeklyReceiptPreview: View {
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(20)
         }
+        .tint(DashboardPalette.accent)
         .frame(width: 480, height: min(760, max(460, (NSScreen.main?.visibleFrame.height ?? 880) - 120)))
         .alert("导出失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -98,8 +99,8 @@ enum WeeklyReceiptExporter {
 
 struct WeeklyReceiptView: View {
     let data: WeeklyReceiptData
-    private let ink = Color(red: 0.19, green: 0.20, blue: 0.18)
-    private let accent = Color(red: 0.57, green: 0.30, blue: 0.25)
+    private let ink = Color(white: 0.19)
+    private let accent = Color(white: 0.34)
 
     var body: some View {
         VStack(spacing: 18) {

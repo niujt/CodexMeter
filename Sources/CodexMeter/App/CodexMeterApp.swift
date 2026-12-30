@@ -185,14 +185,14 @@ struct MenuBarQuotaDisplay: Equatable, Sendable {
 
             if let fraction = remainingFraction {
                 let track = gaugeArc(1)
-                track.lineWidth = 1.8
+                track.lineWidth = 1.6
                 if isStale { track.setLineDash([1.5, 2.5], count: 2, phase: 0) }
-                NSColor.black.withAlphaComponent(0.42).setStroke()
+                NSColor.black.withAlphaComponent(0.36).setStroke()
                 track.stroke()
 
                 if fraction > 0 {
                     let fill = gaugeArc(fraction)
-                    fill.lineWidth = 1.8
+                    fill.lineWidth = 2.15
                     if isStale { fill.setLineDash([1.5, 2.5], count: 2, phase: 0) }
                     NSColor.black.setStroke()
                     fill.stroke()
@@ -208,8 +208,8 @@ struct MenuBarQuotaDisplay: Equatable, Sendable {
             prompt.move(to: NSPoint(x: 6.1, y: 11.6))
             prompt.line(to: NSPoint(x: 8.8, y: 9.35))
             prompt.line(to: NSPoint(x: 6.1, y: 7.1))
-            prompt.move(to: NSPoint(x: 10.6, y: 7.4))
-            prompt.line(to: NSPoint(x: 13, y: 8.4))
+            prompt.move(to: NSPoint(x: 10.5, y: 7.2))
+            prompt.line(to: NSPoint(x: 13, y: 7.2))
             prompt.lineWidth = 1.75
             prompt.lineCapStyle = .round
             prompt.lineJoinStyle = .round

@@ -140,6 +140,24 @@ struct PopoverAppearanceTests {
         }
     }
 
+    @Test func dashboardSurfacesControlsAndChartsUseNeutralTones() throws {
+        let palette = [DashboardPalette.ink, DashboardPalette.secondaryInk, DashboardPalette.chart,
+                       DashboardPalette.progress, DashboardPalette.accent, DashboardPalette.selection,
+                       DashboardPalette.divider, DashboardPalette.canvas, DashboardPalette.surface, DashboardPalette.hover]
+        for name: NSAppearance.Name in [.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            var resolved: [NSColor?] = []
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = palette.map { NSColor($0).usingColorSpace(.sRGB) }
+            }
+            for color in resolved {
+                let rgb = try #require(color)
+                #expect(abs(rgb.redComponent - rgb.greenComponent) < 0.005)
+                #expect(abs(rgb.blueComponent - rgb.greenComponent) < 0.005)
+            }
+        }
+    }
+
     @Test func increasedContrastSurvivesThemeOverride() throws {
         let system = try #require(NSAppearance(named: .accessibilityHighContrastAqua))
         // Some macOS versions canonicalize accessibility names to Aqua when

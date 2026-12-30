@@ -23,6 +23,20 @@ struct ModelEfficiencyView: View {
     @State private var ranking = ModelRanking.tokens
     private var total: Int { store.snapshot.topModels.reduce(0) { $0 + $1.tokens } }
 
+    private func column(_ key: ModelRanking, width: CGFloat) -> some View {
+        Button { ranking = key } label: {
+            HStack(spacing: 4) {
+                Text(key == .tokens ? "Token" : key.rawValue)
+                if key == ranking { Image(systemName: "arrow.down").font(.caption2.bold()) }
+            }
+            .foregroundStyle(key == ranking ? DashboardPalette.accent : DashboardPalette.secondaryInk)
+            .frame(width: width, height: 26, alignment: .trailing)
+        }
+        .buttonStyle(DashboardRowStyle())
+        .help("按\(key.rawValue)从高到低排序")
+        .accessibilityAddTraits(key == ranking ? .isSelected : [])
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top) {
@@ -51,15 +65,15 @@ struct ModelEfficiencyView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         Text("模型").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Token").frame(width: 88, alignment: .trailing)
+                        column(.tokens, width: 88)
                         Text("用量占比").frame(width: 150, alignment: .leading)
-                        Text("有效轮次").frame(width: 74, alignment: .trailing)
-                        Text("平均轮次耗时").frame(width: 112, alignment: .trailing)
-                        Text("缓存命中率").frame(width: 104, alignment: .trailing)
+                        column(.requests, width: 74)
+                        column(.duration, width: 112)
+                        column(.cache, width: 104)
                             .help("缓存命中率 = 缓存输入 / 全部输入。缓存仍消耗 Token，不能等额换算为订阅额度。")
                     }
                     .font(.caption.weight(.medium)).foregroundStyle(DashboardPalette.secondaryInk)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 8)
                     ForEach(ranking.ordered(store.snapshot.topModels), id: \.name) { model in
                         FlatDivider()
                         HStack(spacing: 12) {

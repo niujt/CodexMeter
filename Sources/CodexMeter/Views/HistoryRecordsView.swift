@@ -11,78 +11,122 @@ struct HistoryRecordsView: View {
     }
 
     var body: some View {
-        let calendar = Calendar.current
-        let range = viewState.historyRange.dateRange(calendar: calendar)
-        let history = HistoryRecordsPresentation(
-            records: store.snapshot.recentRecords, range: range,
-            model: viewState.historyModel, project: viewState.historyProject, calendar: calendar
-        )
-        VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "历史记录", subtitle: "查看额度估算和本机 Token 用量。", store: store)
-            DashboardPanel {
-                QuotaCyclePanel(store: store, expanded: $viewState.showsAllHistoryCycles)
-                    .id(store.context?.id)
-            }
-            DashboardPanel {
-                ResetHistoryView(store: store)
-            }
-            DashboardPanel { filters(history) }
-            if history.days.isEmpty {
-                ContentUnavailableView {
-                    Label("没有符合条件的本地记录", systemImage: "clock.badge.questionmark")
-                } description: {
-                    Text("当前可浏览最近 30 天内已写入 Token 计数的会话记录。")
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                PageHeader(title: "历史记录", subtitle: "本机用量按小时汇总，账户额度按周期记录。", store: store)
+                Spacer()
+                Picker("记录类型", selection: $viewState.historyPage) {
+                    ForEach(HistoryPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .frame(maxWidth: .infinity, minHeight: 380)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(history.days) { day in
-                        Section {
-                            ForEach(day.rows) { row in
-                                HistoryRecordRow(record: row)
-                            }
-                        } header: {
-                            HStack {
-                                Text(day.date.formatted(.dateTime.year().month().day().weekday())).font(.headline)
-                                Spacer()
-                                Text(UsageFormatters.tokens(day.total))
-                                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 12)
-                            .background(DashboardPalette.ink.opacity(0.035))
-                            .accessibilityAddTraits(.isHeader)
-                        }
-                    }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            switch viewState.historyPage {
+            case .usage:
+                usage
+            case .cycles:
+                DashboardPanel {
+                    QuotaCyclePanel(store: store, expanded: $viewState.showsAllHistoryCycles)
+                        .id(store.context?.id)
                 }
-                .dashboardSurface().clipShape(RoundedRectangle(cornerRadius: 14))
+            case .resets:
+                DashboardPanel { ResetHistoryView(store: store).id(store.context?.id) }
             }
         }
         .padding(28).frame(maxWidth: 1_100, alignment: .leading)
         .onAppear { viewState.synchronizeHistoryContext(store.context?.id) }
+        // Keep the account sync alive even when the user is viewing local token records.
+        .task(id: store.context?.id) {
+            store.synchronizeContext()
+            await store.resetHistory.refresh(context: store.context, force: false)
+        }
+    }
+
+    @ViewBuilder private var usage: some View {
+        let calendar = Calendar.current
+        let history = HistoryRecordsPresentation(
+            records: store.snapshot.recentRecords, range: viewState.historyRange.dateRange(calendar: calendar),
+            model: viewState.historyModel, project: viewState.historyProject, calendar: calendar
+        )
+        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            Section {
+                historyRows(history)
+            } header: {
+                DashboardPanel { filters(history) }
+                    .padding(.vertical, 8)
+                    .background(DashboardPalette.canvas)
+            }
+        }
+    }
+
+    @ViewBuilder private func historyRows(_ history: HistoryRecordsPresentation) -> some View {
+        if history.days.isEmpty {
+            ContentUnavailableView {
+                Label("没有符合条件的本地记录", systemImage: "clock.badge.questionmark")
+            } description: {
+                Text("当前可浏览最近 30 天内已写入 Token 计数的会话记录。")
+            } actions: {
+                if viewState.historyHasFilters {
+                    Button("查看近 30 天全部记录", action: viewState.clearHistoryFilters)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 380)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 14) {
+                    Text("时间").frame(width: 72, alignment: .leading)
+                    Text("项目路径").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("模型").frame(width: 184, alignment: .leading)
+                    Text("Token").frame(width: 104, alignment: .trailing)
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(DashboardPalette.secondaryInk)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                ForEach(history.days) { day in
+                    Section {
+                        ForEach(day.rows) { row in
+                            HistoryRecordRow(record: row)
+                        }
+                    } header: {
+                        HStack {
+                            Text(day.date.formatted(.dateTime.year().month().day().weekday())).font(.headline)
+                            Spacer()
+                            Text("\(day.rows.count) 条 · \(UsageFormatters.tokens(day.total)) Token")
+                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background(DashboardPalette.hover)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                }
+            }
+            .dashboardSurface().clipShape(RoundedRectangle(cornerRadius: 14))
+        }
     }
 
     private func filters(_ history: HistoryRecordsPresentation) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Picker("范围", selection: $viewState.historyRange) {
                 ForEach(HistoryRange.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
             Picker("模型", selection: $viewState.historyModel) {
                 Text("全部模型").tag(nil as String?)
                 ForEach(history.models, id: \.self) { model in
                     Text(model == "全部模型" ? "全部模型（名称）" : model).tag(Optional(model))
                 }
-            }.frame(maxWidth: 190)
+            }.frame(maxWidth: 164)
             Picker("项目", selection: $viewState.historyProject) {
                 Text("全部项目").tag(nil as String?)
                 ForEach(history.projects) { project in
                     Text(project.title).truncationMode(.middle).tag(Optional(project.id))
                 }
-            }.frame(maxWidth: 190)
+            }.frame(maxWidth: 164)
+            if viewState.historyProject != nil || viewState.historyModel != nil {
+                Button("清除条件", action: viewState.clearHistorySelection)
+                    .help("清除项目和模型，保留当前日期范围")
+            }
             if viewState.historyHasFilters {
-                Button("清除筛选", systemImage: "xmark.circle", action: viewState.clearHistoryFilters)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("清除筛选并恢复近 30 天全部记录")
+                Button("重置筛选", systemImage: "arrow.counterclockwise", action: viewState.clearHistoryFilters)
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    .help("恢复近 30 天全部记录")
             }
             Spacer(minLength: 0)
             Text("\(history.rowCount) 条 · \(UsageFormatters.tokens(history.total)) Token")
@@ -124,8 +168,10 @@ struct HistoryRecordsPresentation {
     let days: [Day]
 
     init(records: [UsageRecord], range: ClosedRange<Date>, model: String?, project: String?, calendar: Calendar) {
-        var modelNames: Set<String> = []
-        var projectPaths: Set<String> = []
+        // Followed directories and model summaries can exist without hourly rows.
+        // Keep their picker tags valid when a drill-down yields no matching data.
+        var modelNames = Set([model].compactMap { $0 })
+        var projectPaths = Set([project].compactMap { $0 })
         var totalsByHour: [Row.ID: Int] = [:]
         var total = 0
         for record in records {
@@ -324,20 +370,21 @@ private struct HistoryRecordRow: View {
     let record: HistoryRecordsPresentation.Row
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "clock").foregroundStyle(DashboardPalette.ink).frame(width: 20).accessibilityHidden(true)
             Text(record.id.date.formatted(.dateTime.hour().minute()))
-                .font(.callout.monospacedDigit()).fixedSize().frame(minWidth: 60, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(record.id.model).font(.callout.weight(.semibold)).lineLimit(1)
-                Text(record.id.project.isEmpty ? "未归属工作目录" : record.id.project)
-                    .font(.caption).foregroundStyle(DashboardPalette.secondaryInk).lineLimit(1)
-                    .truncationMode(.middle).textSelection(.enabled)
-                    .help(record.id.project)
-            }
-            Spacer()
+                .font(.callout.monospacedDigit()).frame(width: 72, alignment: .leading)
+                .foregroundStyle(DashboardPalette.secondaryInk)
+            Text(record.id.project.isEmpty ? "未归属工作目录" : record.id.project)
+                .font(.callout).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled).help(record.id.project)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(record.id.model).font(.callout.weight(.medium)).lineLimit(1)
+                .truncationMode(.middle).help(record.id.model)
+                .frame(width: 184, alignment: .leading)
             Text(UsageFormatters.tokens(record.tokens))
                 .font(.callout.weight(.semibold)).monospacedDigit()
+                .frame(width: 104, alignment: .trailing)
                 .accessibilityLabel("\(record.tokens.formatted()) Token")
+                .help("\(record.tokens.formatted()) Token")
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .overlay(alignment: .bottom) { FlatDivider() }

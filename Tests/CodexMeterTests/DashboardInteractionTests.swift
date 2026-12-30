@@ -100,6 +100,28 @@ struct DashboardInteractionTests {
         #expect(ProjectRange.thirtyDays.records(records, projectPath: "/missing", now: now, calendar: calendar).isEmpty)
     }
 
+    @MainActor @Test func drillDownSelectsUsageAndClearingKeepsPeriod() {
+        let state = DashboardViewState()
+        state.synchronizeHistoryContext("source")
+        state.historyPage = .cycles
+        state.historyModel = "old"
+        state.openHistory(project: "/alpha", range: .today)
+        #expect(state.historyPage == .usage)
+        #expect(state.historyRange.days == 1)
+        #expect(state.historyProject == "/alpha")
+        #expect(state.historyModel == nil)
+        state.historyPage = .resets
+        state.openHistory(project: "", range: .sevenDays, model: "main")
+        #expect(state.historyPage == .usage)
+        #expect(state.historyProject == "")
+        #expect(state.historyModel == "main")
+        state.clearHistorySelection()
+        #expect(state.historyRange.days == 7)
+        #expect(state.historyProject == nil && state.historyModel == nil)
+        state.clearHistoryFilters()
+        #expect(state.historyRange.days == 30 && !state.historyHasFilters)
+    }
+
     @Test func historyUsesTheSameLocalCalendarDaysAsProjectDetails() {
         for zone in ["Asia/Shanghai", "America/Los_Angeles"] {
             let calendar = calendar(zone)
@@ -116,8 +138,7 @@ struct DashboardInteractionTests {
 
                 let records = [expectedStart, expectedStart.addingTimeInterval(-1), now, now.addingTimeInterval(1)]
                     .enumerated().map { UsageRecord(date: $0.element, project: "/app", model: "main", tokens: $0.offset + 1) }
-                let projectRange: ProjectRange = historyRange == .sevenDays ? .sevenDays : .thirtyDays
-                let projectRecords = projectRange.records(records, projectPath: "/app", now: now, calendar: calendar)
+                let projectRecords = historyRange.records(records, projectPath: "/app", now: now, calendar: calendar)
                 #expect(records.filter { range.contains($0.date) }.map(\.tokens).sorted()
                         == projectRecords.map(\.tokens).sorted())
             }
@@ -213,6 +234,17 @@ struct DashboardInteractionTests {
         #expect(history.rowCount == 1)
         #expect(history.total == 6)
         #expect(history.projects.first?.title == "未归属路径")
+    }
+
+    @Test func emptyDrillDownStillNamesTheSelectedProjectAndModel() {
+        let now = Date()
+        let history = HistoryRecordsPresentation(
+            records: [UsageRecord(date: now, project: "/one/app", model: "other", tokens: 7)],
+            range: now...now, model: "no-hourly-sample", project: "/two/app", calendar: .current
+        )
+        #expect(history.models.contains("no-hourly-sample"))
+        #expect(history.projects.map(\.title) == ["/one/app", "/two/app"])
+        #expect(history.rowCount == 0 && history.total == 0)
     }
 
     @Test func hourlySeriesKeepsGapsDistinctFromExplicitZeroAndAggregatesModels() {

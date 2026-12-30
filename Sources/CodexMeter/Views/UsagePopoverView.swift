@@ -30,9 +30,11 @@ struct UsagePopoverView: View {
                     GrokBuildView(store: store)
                     Divider()
                     HStack {
-                        Button("打开详情") { openDashboard() }
+                        Button("打开详情") { openDashboard() }.buttonStyle(.borderedProminent)
                         Spacer()
                         Menu("更多", systemImage: "ellipsis.circle") {
+                            FloatingSummaryButton(store: store)
+                            Divider()
                             Button("退出 Codex Health") { NSApplication.shared.terminate(nil) }
                         }
                         .labelStyle(.iconOnly).fixedSize().help("更多操作")
@@ -52,7 +54,7 @@ struct UsagePopoverView: View {
             }
         }
         .foregroundStyle(DashboardPalette.ink)
-        .tint(DashboardPalette.ink)
+        .tint(DashboardPalette.accent)
         .progressViewStyle(FlatProgressStyle())
         .background {
             if compact { DashboardPalette.popoverBackground }
@@ -247,6 +249,16 @@ struct UsagePopoverView: View {
 
 }
 
+struct FloatingSummaryButton: View {
+    let store: UsageStore
+    var body: some View {
+        let desktop = DesktopWidgetController.shared
+        Button(desktop.isVisible ? "隐藏桌面悬浮窗" : "显示桌面悬浮窗", systemImage: "macwindow") {
+            desktop.toggle(store: store)
+        }
+    }
+}
+
 private struct HealthMenuPopover: View {
     let store: UsageStore
     let permissionStore: PermissionStore
@@ -272,7 +284,47 @@ private struct HealthMenuPopover: View {
                 controlButtons
             }
 
+            // Keep one copy of the expandable rows. Adding a scrollbar must not
+            // reset disclosure state or start a second task monitor.
+            ScrollView {
+                sections.padding(.horizontal, 2)
+            }
+            .frame(maxHeight: 432)
+            .scrollBounceBehavior(.basedOnSize)
+            FlatDivider()
+            HStack(spacing: 10) {
+                UsageRefreshStatusView(
+                    store: store, compact: true,
+                    secondaryInk: DashboardPalette.popoverSecondaryInk
+                )
+                Spacer(minLength: 0)
+                Button { openDashboard() } label: {
+                    Label("打开详情", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("打开用量详情")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(width: 320, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { permissionsExpanded = permissionStore.newCount > 0 }
+        .task(id: isVisible) {
+            guard isVisible else { return }
+            await accounts.refreshMenu()
+        }
+        .onChange(of: permissionStore.newCount) { _, count in
+            if count > 0 { permissionsExpanded = true }
+        }
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 8) {
             MenuQuotaSummary(snapshot: store.snapshot, velocity: store.measuredVelocity?.percentPerHour)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(DashboardPalette.canvas, in: RoundedRectangle(cornerRadius: 14))
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("今日 Token").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
@@ -285,12 +337,23 @@ private struct HealthMenuPopover: View {
                 ReplySpeedView(samples: store.snapshot.replySpeedSamples, layout: .menu, isVisible: isVisible)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(DashboardPalette.canvas, in: RoundedRectangle(cornerRadius: 11))
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            FlatDivider()
 
             TaskMonitorView(store: store, compact: true, isVisible: isVisible) {
                 TaskMonitorNavigation.shared.requested = true
                 openDashboard()
+            }
+            if permissionStore.newCount > 0 || showPermissionHistory {
+                FlatDivider()
+                DisclosureGroup(isExpanded: $permissionsExpanded) {
+                    PermissionCenterView(store: permissionStore, showsHeader: false)
+                        .padding(.top, 8)
+                } label: {
+                    Label(permissionStore.newCount > 0 ? "\(permissionStore.newCount) 条请求需要关注" : "权限请求记录",
+                          systemImage: "exclamationmark.shield")
+                        .font(.caption).foregroundStyle(permissionStore.newCount > 0 ? DashboardPalette.ink : DashboardPalette.popoverSecondaryInk)
+                }
             }
             if !accounts.menuAccounts.isEmpty || accounts.loadError != nil {
                 APIMenuSummary(accounts: accounts)
@@ -319,49 +382,12 @@ private struct HealthMenuPopover: View {
                 .buttonStyle(.plain)
                 .help("查看本机 Token 用量变化最大的项目、模型和时段")
             }
-            if permissionStore.newCount > 0 || showPermissionHistory {
-                FlatDivider()
-                DisclosureGroup(isExpanded: $permissionsExpanded) {
-                    PermissionCenterView(store: permissionStore, showsHeader: false)
-                        .padding(.top, 8)
-                } label: {
-                    Label(permissionStore.newCount > 0 ? "\(permissionStore.newCount) 条请求需要关注" : "权限请求记录",
-                          systemImage: "exclamationmark.shield")
-                        .font(.caption).foregroundStyle(permissionStore.newCount > 0 ? DashboardPalette.ink : DashboardPalette.popoverSecondaryInk)
-                }
-            }
-            FlatDivider()
-            HStack(spacing: 10) {
-                UsageRefreshStatusView(
-                    store: store, compact: true,
-                    secondaryInk: DashboardPalette.popoverSecondaryInk
-                )
-                Spacer(minLength: 0)
-                Button { openDashboard() } label: {
-                    Label("打开详情", systemImage: "arrow.up.forward.app")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .help("打开用量详情")
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(width: 320, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .onAppear { permissionsExpanded = permissionStore.newCount > 0 }
-        .task(id: isVisible) {
-            guard isVisible else { return }
-            await accounts.refreshMenu()
-        }
-        .onChange(of: permissionStore.newCount) { _, count in
-            if count > 0 { permissionsExpanded = true }
         }
     }
 
     private var brand: some View {
         HStack(spacing: 6) {
-            Image(systemName: "waveform.path.ecg").foregroundStyle(DashboardPalette.quotaColor(.green))
+            Image(systemName: "waveform.path.ecg").foregroundStyle(DashboardPalette.ink)
             Text("Codex Health").foregroundStyle(DashboardPalette.ink)
         }
         .font(.system(size: 13, weight: .semibold))
@@ -391,6 +417,7 @@ private struct HealthMenuPopover: View {
                 Picker("外观", selection: $appearance) {
                     ForEach(AppAppearance.allCases) { Text($0.title).tag($0.rawValue) }
                 }
+                FloatingSummaryButton(store: store)
                 Button("权限请求记录") {
                     showPermissionHistory = true
                     permissionsExpanded = true
@@ -611,9 +638,10 @@ private struct TokenBreakdownView: View {
     }
 }
 
-private struct MenuQuotaSummary: View {
+struct MenuQuotaSummary: View {
     let snapshot: UsageSnapshot
     let velocity: Double?
+    var showsOtherQuotas = true
     private let secondary = DashboardPalette.popoverSecondaryInk
 
     var body: some View {
@@ -622,25 +650,10 @@ private struct MenuQuotaSummary: View {
         let sample = QuotaSampleState(percent: rate?.usedPercent, sampledAt: snapshot.mainRateSampledAt,
                                       resetsAt: rate?.resetsAt, now: now)
         let runway = snapshot.quotaRunway(measuredVelocity: velocity, at: now)
-        let color = DashboardPalette.quotaColor(sample.isStale ? .unknown : sample.remainingTint)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                ZStack {
-                    Circle().stroke(DashboardPalette.divider, lineWidth: 6)
-                    if let percent = sample.recordedPercent {
-                        Circle().trim(from: 0, to: (100 - percent) / 100)
-                            .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    VStack(spacing: 0) {
-                        Text(sample.recordedRemaining.map { "\($0)%" } ?? "—")
-                            .font(.system(size: 21, weight: .bold, design: .rounded)).monospacedDigit()
-                        Text("7 天剩余").font(.caption2).foregroundStyle(secondary)
-                    }
-                }
-                .frame(width: 72, height: 72).padding(3)
-                .accessibilityElement(children: .combine)
-                .help(sample.description)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 13) {
+                QuotaGauge(sample: sample, diameter: 74,
+                           caption: rate?.windowMinutes == 300 ? "5 小时剩余" : "7 天剩余")
                 VStack(alignment: .leading, spacing: 6) {
                     if let rate, sample.recordedPercent != nil {
                         if case let .estimated(hours, _) = runway {
@@ -649,9 +662,10 @@ private struct MenuQuotaSummary: View {
                                 .font(.system(size: 15, weight: .semibold)).monospacedDigit()
                             HStack(spacing: 4) {
                                 Image(systemName: estimate.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(DashboardPalette.quotaColor(estimate.sufficient ? .green : .yellow))
                                 Text(estimate.difference)
                             }
-                            .foregroundStyle(DashboardPalette.quotaColor(estimate.sufficient ? .green : .yellow))
+                            .foregroundStyle(DashboardPalette.ink)
                             .help(estimate.status(now: now, reset: rate.resetsAt) + "，按每天 10 小时估算")
                         } else {
                             Text(sample.isStale ? "上次记录" : runway.summary).font(.callout.weight(.semibold))
@@ -665,7 +679,18 @@ private struct MenuQuotaSummary: View {
                 .font(.callout).lineLimit(1).minimumScaleFactor(0.85)
                 .help(sample.description + "。预计天数按每天使用 10 小时计算。")
             }
-            if let quota = snapshot.skydiveQuota {
+            if !showsOtherQuotas {
+                HStack {
+                    if let time = sample.sampledAt, sample.recordedRemaining != nil {
+                        Text("采样于 \(time.formatted(.dateTime.month().day().hour().minute())) · 非实时")
+                    } else {
+                        Text(sample.description)
+                    }
+                    Spacer(minLength: 0)
+                    if runway.hours != nil { Text("每天 10 小时") }
+                }.font(.caption2).foregroundStyle(secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            if showsOtherQuotas, let quota = snapshot.skydiveQuota {
                 switch quota.kind {
                 case .shared:
                     quotaLine("Skydive · 共享", period: "5 小时", window: quota.fiveHour, date: quota.sampledAt)
@@ -681,7 +706,7 @@ private struct MenuQuotaSummary: View {
                     Text("Skydive · 仅 Premium 席位共享额度").font(.caption).foregroundStyle(secondary)
                 }
             }
-            if let spark = snapshot.sparkRate {
+            if showsOtherQuotas, let spark = snapshot.sparkRate {
                 quotaLine("Spark", period: "7 天", window: spark, date: snapshot.sparkRateSampledAt)
             }
         }

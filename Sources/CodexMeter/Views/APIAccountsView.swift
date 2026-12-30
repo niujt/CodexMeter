@@ -59,6 +59,11 @@ struct APIAccountRow: View {
     var compact = false
     @State private var expanded = false
 
+    private func compactValue(_ headline: String) -> some View {
+        Text(headline).monospacedDigit().lineLimit(1).truncationMode(.tail)
+            .foregroundStyle(headline.hasPrefix("超额") ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
+    }
+
     var body: some View {
         let summary = APIAccountSummary(session: session)
         let title = account.provider.title + " · " + account.name
@@ -70,7 +75,7 @@ struct APIAccountRow: View {
             Button { expanded.toggle() } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(account.provider.title).fontWeight(.medium)
+                        Text(account.provider.title).fontWeight(.medium).fixedSize()
                         if account.name != "默认账户" {
                             Text(account.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         }
@@ -78,10 +83,13 @@ struct APIAccountRow: View {
                         if summary.note != nil {
                             Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                         }
-                        Text(headline).monospacedDigit().lineLimit(1).truncationMode(.tail)
-                            .foregroundStyle(headline.hasPrefix("超额") ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
-                            .layoutPriority(1)
+                        if account.name == "默认账户" {
+                            compactValue(headline)
+                        }
                         Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if !expanded && account.name != "默认账户" {
+                        compactValue(headline)
                     }
                     if expanded {
                         Text([title, summary.metric, stamp].compactMap { $0 }.joined(separator: " · "))
@@ -92,7 +100,7 @@ struct APIAccountRow: View {
                 }
                 .font(.callout).frame(minHeight: 24).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DashboardRowStyle())
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityHint(expanded ? "收起账户详情" : "展开查看明细与查询时间")
             .help([title, summary.metric, value, stamp, summary.note].compactMap { $0 }.joined(separator: "\n"))
@@ -123,7 +131,7 @@ struct APIMenuSummary: View {
     let accounts: APIAccountStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             if let error = accounts.loadError {
                 Text(error.localizedDescription).font(.caption)
             }
@@ -143,37 +151,57 @@ struct APIOverview: View {
     let accounts: APIAccountStore
     let showDetails: (UUID) -> Void
 
+    @State private var expanded = false
+
     var body: some View {
         VStack {
             if !accounts.accounts.isEmpty {
                 DashboardPanel {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("API 账户").font(.headline)
-                            Spacer()
-                            Text("查看后，菜单栏将显示该服务商的这个账户")
-                                .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
-                        }
-                        ForEach(accounts.accounts) { account in
-                            if let session = accounts.sessions[account.id] {
-                                Divider()
-                                Button {
-                                    accounts.activate(account.id)
-                                    showDetails(account.id)
-                                } label: {
-                                    HStack {
-                                        APIAccountRow(account: account, session: session)
-                                        if accounts.menuAccounts.contains(where: { $0.id == account.id }) {
-                                            Image(systemName: "menubar.rectangle").foregroundStyle(.secondary)
-                                                .accessibilityLabel("菜单栏显示中")
+                    VStack(spacing: 10) {
+                        Button { expanded.toggle() } label: {
+                            HStack(spacing: 12) {
+                                Text("API 账户").font(.headline)
+                                Text("\(accounts.accounts.count) 个").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                                Spacer(minLength: 0)
+                                if !expanded {
+                                    ForEach(accounts.menuAccounts) { account in
+                                        if let session = accounts.sessions[account.id] {
+                                            preview(account, session: session)
                                         }
-                                        Image(systemName: "chevron.right").font(.caption)
                                     }
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .help("查看详情并在菜单栏显示此账户")
-                                .task(id: session.identity) { await session.refresh(force: false) }
+                                Label(expanded ? "收起" : "全部账户", systemImage: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.callout.weight(.medium)).foregroundStyle(DashboardPalette.accent)
+                                    .fixedSize()
+                            }.frame(minHeight: 26)
+                        }
+                        .buttonStyle(DashboardRowStyle())
+                        .accessibilityValue(expanded ? "已展开" : "已收起")
+                        if expanded {
+                            ForEach(accounts.accounts) { account in
+                                if let session = accounts.sessions[account.id] {
+                                    FlatDivider()
+                                    HStack(spacing: 14) {
+                                        Button { showDetails(account.id) } label: {
+                                            HStack {
+                                                APIAccountRow(account: account, session: session)
+                                                Image(systemName: "chevron.right").font(.caption)
+                                            }.padding(.vertical, 4)
+                                        }
+                                        .buttonStyle(DashboardRowStyle())
+                                        .help("查看账户详情")
+                                        if accounts.menuAccounts.contains(where: { $0.id == account.id }) {
+                                            Image(systemName: "menubar.rectangle").foregroundStyle(DashboardPalette.accent)
+                                                .frame(width: 30).accessibilityLabel("菜单栏显示中").help("菜单栏显示中")
+                                        } else {
+                                            Button("查看并在菜单栏显示", systemImage: "pin") {
+                                                accounts.activate(account.id)
+                                                showDetails(account.id)
+                                            }
+                                            .labelStyle(.iconOnly).frame(width: 30).help("查看并在菜单栏显示此账户")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -181,6 +209,23 @@ struct APIOverview: View {
             }
         }
         .task { accounts.prepare() }
+        .task(id: accounts.accounts.compactMap { accounts.sessions[$0.id]?.identity }) {
+            await accounts.refreshAccounts(accounts.accounts, force: false)
+        }
+    }
+
+    private func preview(_ account: APIAccount, session: APIAccountSession) -> some View {
+        let summary = APIAccountSummary(session: session)
+        let headline = summary.value?.components(separatedBy: "\n").first
+        return HStack(spacing: 5) {
+            Text(account.provider.title).foregroundStyle(DashboardPalette.secondaryInk)
+            if summary.note != nil {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(DashboardPalette.quotaColor(.yellow))
+            }
+            Text(headline ?? (session.isRefreshing ? "查询中…" : "暂无数据")).monospacedDigit()
+        }
+        .font(.callout).lineLimit(1)
+        .help([account.name, summary.metric, summary.value, summary.note].compactMap { $0 }.joined(separator: "\n"))
     }
 }
 
@@ -188,11 +233,13 @@ struct APIAccountsView: View {
     var accounts = APIAccountStore.shared
     var provider: APIKeychain.Provider? = nil
     var focusedAccount: UUID? = nil
+    @State private var preferredAccount: UUID?
     @Environment(\.openSettings) private var openSettings
 
     private var rows: [APIAccount] {
-        accounts.accounts.filter { provider == nil || $0.provider == provider }.sorted {
-            $0.id == focusedAccount && $1.id != focusedAccount
+        let first = preferredAccount ?? focusedAccount
+        return accounts.accounts.filter { provider == nil || $0.provider == provider }.sorted {
+            $0.id == first && $1.id != first
         }
     }
 
@@ -200,8 +247,26 @@ struct APIAccountsView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 DashboardTitle(title: provider == .deepSeek ? "DeepSeek 余额" : "API 用量与费用",
-                               subtitle: "单独刷新会切换菜单栏账户。工具栏批量刷新保留当前选择。")
+                               subtitle: "每个服务商可在菜单栏显示一个账户，查看和刷新会保留当前选择。")
                 Spacer()
+                if rows.count > 1 {
+                    Menu("定位账户", systemImage: "person.2") {
+                        ForEach(rows) { account in
+                            Button {
+                                preferredAccount = account.id
+                            } label: {
+                                let title = account.provider.title + " · " + account.name
+                                if account.id == rows.first?.id {
+                                    Label(title, systemImage: "checkmark")
+                                } else {
+                                    Text(title)
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .help("将所选账户移到本页第一位，保留菜单栏选择")
+                }
                 Button("管理账户", systemImage: "key") {
                     UserDefaults.standard.set("api", forKey: SettingsView.selectedTabKey)
                     let selected = provider ?? rows.first?.provider ?? .openAI

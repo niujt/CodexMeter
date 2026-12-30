@@ -6,6 +6,8 @@ struct AnalyticsDashboardView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusedAccount: UUID?
+    @State private var featuredProject: ProjectSelection?
+    @AppStorage("projectCostCNYPerUSD") private var exchangeRate = ""
     @State private var selectedSection: String?
     private let accounts: APIAccountStore
     @State private var projectPathStore = ProjectPathStore()
@@ -35,7 +37,7 @@ struct AnalyticsDashboardView: View {
                     }
                     DashboardPanel { GrokBuildView(store: store, expanded: true) }
                 }.frame(maxWidth: 720).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.ink)
+                    .foregroundStyle(DashboardPalette.ink).tint(DashboardPalette.accent)
                     .progressViewStyle(FlatProgressStyle())
             } else {
                 codexDashboard
@@ -82,14 +84,33 @@ struct AnalyticsDashboardView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedSection)
         .background(DashboardPalette.canvas)
         .foregroundStyle(DashboardPalette.ink)
-        .tint(DashboardPalette.ink)
+        .tint(DashboardPalette.accent)
         .progressViewStyle(FlatProgressStyle())
         .preferredColorScheme(appearanceMode.colorScheme)
         .onChange(of: appearance) { _, _ in AppIconStyle.applyDockIcon() }
         .onChange(of: store.context?.id, initial: true) { _, contextID in
             viewState.synchronizeHistoryContext(contextID)
         }
-        .onChange(of: store.context?.id) { _, _ in comparison.request = nil }
+        .onChange(of: store.context?.id) { _, _ in
+            comparison.request = nil
+            featuredProject = nil
+            focusedAccount = nil
+        }
+        .sheet(item: $featuredProject) { selection in
+            if let project = store.snapshot.topProjects.first(where: { $0.path == selection.path })
+                ?? store.snapshot.allProjects.first(where: { $0.path == selection.path }) {
+                ProjectDetailSheet(
+                    project: project, yuanPerDollar: ProjectExchangeRate.parse(exchangeRate), range: .sevenDays,
+                    records: ProjectRange.sevenDays.records(store.snapshot.recentRecords, projectPath: selection.path),
+                    showHistory: { openHistory(selection.path, .sevenDays, nil) }
+                )
+            } else {
+                VStack(spacing: 16) {
+                    Label("项目用量已更新", systemImage: "folder.badge.questionmark")
+                    Button("关闭") { featuredProject = nil }.keyboardShortcut(.cancelAction)
+                }.padding(26)
+            }
+        }
         .onChange(of: TaskMonitorNavigation.shared.requested, initial: true) { _, requested in
             guard requested else { return }
             selectedSection = "任务监控"
@@ -199,6 +220,11 @@ struct AnalyticsDashboardView: View {
         }
     }
 
+    private func openHistory(_ path: String, _ range: ProjectRange, _ model: String?) {
+        viewState.openHistory(project: path, range: range, model: model)
+        selectedSection = "历史记录"
+    }
+
     @ViewBuilder private var detail: some View {
         switch selectedSection ?? "健康报告" {
         case "健康报告":
@@ -212,7 +238,8 @@ struct AnalyticsDashboardView: View {
                 retry: { Task { await store.refresh(userInitiated: true) } },
                 showAPIAccount: { id in
                     focusedAccount = id
-                    selectedSection = "API 用量与费用"
+                    selectedSection = accounts.accounts.first { $0.id == id }?.provider == .deepSeek
+                        ? "DeepSeek 余额" : "API 用量与费用"
                 },
                 accounts: accounts,
                 navigate: { page in
@@ -222,7 +249,8 @@ struct AnalyticsDashboardView: View {
                         viewState.projectSearch = ""
                     }
                     selectedSection = page
-                }
+                },
+                showProject: { featuredProject = ProjectSelection(path: $0) }
             )
             .padding(28)
             .frame(maxWidth: 1_100, alignment: .leading)
@@ -231,7 +259,7 @@ struct AnalyticsDashboardView: View {
                 .padding(28)
                 .frame(maxWidth: 1_100, alignment: .leading)
         case "项目与用量":
-            ProjectsUsageView(store: store, pathStore: projectPathStore, viewState: viewState)
+            ProjectsUsageView(store: store, pathStore: projectPathStore, viewState: viewState, showHistory: openHistory)
         case "使用趋势":
             UsageTrendsView(store: store, viewState: viewState)
         case "模型与效率":
@@ -243,7 +271,7 @@ struct AnalyticsDashboardView: View {
         case "API 用量与费用":
             APIAccountsView(accounts: accounts, focusedAccount: focusedAccount)
         case "DeepSeek 余额":
-            APIAccountsView(accounts: accounts, provider: .deepSeek)
+            APIAccountsView(accounts: accounts, provider: .deepSeek, focusedAccount: focusedAccount)
         default:
             FeaturePlaceholderView(section: selectedSection ?? "健康报告")
                 .frame(minHeight: 500)

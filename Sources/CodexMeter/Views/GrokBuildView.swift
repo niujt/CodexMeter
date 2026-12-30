@@ -29,22 +29,27 @@ struct GrokBuildView: View {
                     Button { Task { await store.refresh(userInitiated: true) } } label: {
                         Label("刷新额度", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                     }
+                    .keyboardShortcut("r", modifiers: .command)
                     .disabled(store.grokLoading)
                     .help("刷新 Cursor 账户的共享额度")
                 }
                 Text("Grok 与 Composer 共用此额度。")
                     .font(.callout).foregroundStyle(.secondary)
                 if let remaining = sample.recordedRemaining, let percent = sample.recordedPercent {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("剩余 \(remaining)%").font(expanded ? .largeTitle.bold() : .title2.bold())
-                        Spacer()
-                        Text("已使用 \(Int(percent.rounded()))%").foregroundStyle(.secondary)
-                    }.monospacedDigit()
-                    ProgressView(value: (100 - percent) / 100).tint(expanded ? DashboardPalette.ink : .green)
-                    if let reset = sample.resetsAt {
-                        Label("\(reset, format: .dateTime.month().day().hour().minute()) 重置", systemImage: "calendar")
+                    HStack(spacing: expanded ? 24 : 14) {
+                        QuotaGauge(sample: sample, diameter: expanded ? 110 : 70, caption: "剩余额度")
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("剩余 \(remaining)% · 已用 \(Int(percent.rounded()))%")
+                                .font(expanded ? .title2.bold() : .callout.weight(.medium))
+                                .monospacedDigit()
+                            if let reset = sample.resetsAt {
+                                Label("\(reset, format: .dateTime.month().day().hour().minute()) 重置", systemImage: "calendar")
+                                    .font(expanded ? .body : .caption)
+                            }
+                            Text(sample.description).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    Text(sample.description).font(.caption).foregroundStyle(.secondary)
                 }
                 if let message = store.grokMessage {
                     Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

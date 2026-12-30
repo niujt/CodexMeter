@@ -152,7 +152,7 @@ struct PermissionSettingsSection: View {
             LabeledContent("Codex Hook") {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(service.hookStatus.isHealthy ? Color.green : Color.orange)
+                        .fill(service.hookStatus.isHealthy ? DashboardPalette.quotaColor(.green) : DashboardPalette.quotaColor(.yellow))
                         .frame(width: 8, height: 8)
                     Text(service.hookStatus.title)
                 }

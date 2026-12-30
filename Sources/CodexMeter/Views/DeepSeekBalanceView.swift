@@ -24,12 +24,10 @@ struct DeepSeekBalanceView: View {
                     Spacer()
                     Button("设置密钥", systemImage: "key") { openDeepSeekSettings() }
                 }
-                Button(isActive || onActivate == nil ? "刷新余额" : "刷新并显示", systemImage: "arrow.clockwise") {
-                    onActivate?()
+                APIRefreshButton(title: "刷新余额", activate: isActive ? nil : onActivate) {
                     Task { await balance.refresh(force: true) }
                 }
                 .disabled(!balance.hasCredential || balance.isRefreshing)
-                .help(isActive || onActivate == nil ? "刷新余额" : "立即查询并在菜单栏显示此账户")
             }
             if balance.isRefreshing { ProgressView("正在查询 DeepSeek 余额…").controlSize(.small) }
             if let error = balance.errorMessage {

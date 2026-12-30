@@ -72,14 +72,17 @@ struct UsageTrendChart: View {
             .onChange(of: style) { _, _ in selectedPoint = nil }
             .onChange(of: samples) { _, _ in selectedPoint = nil }
             .accessibilityHint("使用左右方向键查看每个时段的用量")
-            .overlay(alignment: .topTrailing) {
-                if let selectedPoint {
-                    Text(selectedPoint.formattedDetail)
-                        .font(.caption.monospacedDigit()).padding(7)
-                        .background(DashboardPalette.surface, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(DashboardPalette.divider))
-                        .allowsHitTesting(false)
+            .safeAreaInset(edge: .bottom, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: selectedPoint == nil ? "cursorarrow" : "scope")
+                        .accessibilityHidden(true)
+                    Text(selectedPoint?.formattedDetail ?? "悬停或按左右键查看用量")
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
                 }
+                .font(.caption)
+                .foregroundStyle(selectedPoint == nil ? DashboardPalette.secondaryInk : DashboardPalette.accent)
+                .frame(height: 17)
             }
         } else {
             ContentUnavailableView("暂无已记录用量", systemImage: "chart.bar.xaxis")

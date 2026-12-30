@@ -54,7 +54,7 @@ struct TaskMonitorView: View {
                         } else {
                             if warnings > 0 { Text("\(warnings) 异常").foregroundStyle(.orange) }
                             if active > 0 {
-                                Circle().fill(.green).frame(width: 6, height: 6)
+                                Circle().fill(DashboardPalette.quotaColor(.green)).frame(width: 6, height: 6)
                                 Text("\(active) 进行中")
                             } else if warnings == 0 {
                                 Text("暂无进行中任务").foregroundStyle(.secondary)
@@ -125,7 +125,11 @@ struct TaskMonitorView: View {
                     .onChange(of: filter) { _, _ in expandedTaskID = nil }
                     Spacer()
                     if warnings > 0 {
-                        StatusTip(text: "\(warnings) 项需要关注", icon: "exclamationmark.triangle.fill", color: DashboardPalette.quotaColor(.red))
+                        Button { filter = .attention } label: {
+                            StatusTip(text: "\(warnings) 项需要关注", icon: "exclamationmark.triangle.fill",
+                                      color: DashboardPalette.quotaColor(.red))
+                        }
+                        .buttonStyle(.plain).help("只查看异常任务")
                     }
                 }
                 if visible.isEmpty {
@@ -156,11 +160,11 @@ struct TaskMonitorView: View {
             ForEach(visible) { task in
                 let expanded = expandedTaskID == task.id
                 FlatDivider()
-                HStack(spacing: 16) {
-                    Label(task.project, systemImage: "folder")
-                        .lineLimit(1).truncationMode(.middle).help("\(task.project)\n\(task.id)")
-                        .frame(width: 180, alignment: .leading)
-                    Button { expandedTaskID = expanded ? nil : task.id } label: {
+                Button { expandedTaskID = expanded ? nil : task.id } label: {
+                    HStack(spacing: 16) {
+                        Label(task.project, systemImage: "folder.fill")
+                            .lineLimit(1).truncationMode(.middle).help("\(task.project)\n\(task.id)")
+                            .frame(width: 180, alignment: .leading)
                         HStack(spacing: 7) {
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(.caption2).foregroundStyle(DashboardPalette.secondaryInk)
@@ -170,25 +174,25 @@ struct TaskMonitorView: View {
                                 .foregroundStyle(task.conversationTitle == nil ? DashboardPalette.secondaryInk : DashboardPalette.ink)
                         }
                         .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                        .contentShape(Rectangle())
+                        HStack(spacing: 6) {
+                            Circle().fill(statusColor(for: task, at: now)).frame(width: 7, height: 7)
+                            Text(task.stalled(at: now) ? "疑似卡住" : task.phase.rawValue)
+                            if task.repeatedError { Text("重复报错").font(.caption) }
+                        }
+                        .foregroundStyle(DashboardPalette.ink)
+                        .frame(width: 160, alignment: .leading)
+                        Text(task.lastActivity, style: .relative)
+                            .monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
+                            .frame(width: 115, alignment: .trailing)
+                            .help(task.lastActivity.formatted(date: .abbreviated, time: .standard))
                     }
-                    .buttonStyle(.plain)
-                    .help(task.conversationTitle ?? task.id)
-                    .accessibilityLabel(expanded ? "收起会话详情" : "展开会话详情")
-                    .accessibilityValue(task.conversationTitle ?? task.id)
-                    HStack(spacing: 6) {
-                        Circle().fill(statusColor(for: task, at: now)).frame(width: 7, height: 7)
-                        Text(task.stalled(at: now) ? "疑似卡住" : task.phase.rawValue)
-                        if task.repeatedError { Text("重复报错").font(.caption) }
-                    }
-                    .foregroundStyle(task.priority(at: now) == 0 ? DashboardPalette.quotaColor(.red) : DashboardPalette.ink)
-                    .frame(width: 160, alignment: .leading)
-                    Text(task.lastActivity, style: .relative)
-                        .monospacedDigit().foregroundStyle(DashboardPalette.secondaryInk)
-                        .frame(width: 115, alignment: .trailing)
-                        .help(task.lastActivity.formatted(date: .abbreviated, time: .standard))
+                    .font(.callout).padding(.vertical, 9)
                 }
-                .font(.callout).padding(.vertical, 7)
+                .buttonStyle(DashboardRowStyle())
+                .help([task.project, task.conversationTitle, task.id, task.lastActivity.formatted(date: .abbreviated, time: .standard)]
+                    .compactMap { $0 }.joined(separator: "\n"))
+                .accessibilityHint(expanded ? "收起会话详情" : "展开会话详情")
+                .accessibilityValue(expanded ? "已展开" : "已收起")
                 if expanded {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(task.conversationTitle ?? "暂无标题").font(.callout.weight(.medium))

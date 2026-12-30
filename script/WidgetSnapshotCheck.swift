@@ -13,8 +13,8 @@ struct WidgetSnapshotCheck {
         for family in [WidgetFamily.systemSmall, .systemMedium] {
             for scheme in [ColorScheme.light, .dark] {
                 for state in ["fresh", "surplus", "deficit", "yellow", "low", "full", "zero", "stale", "source-stale", "empty", "expired", "unknown-time", "future-time", "unknown-quota",
-                              "incomplete", "incomplete-full", "incomplete-zero", "incomplete-stale", "previous-day"] {
-                    let isStale = state == "stale" || state == "incomplete-stale"
+                              "incomplete", "incomplete-full", "incomplete-zero", "incomplete-stale", "previous-day", "grok", "grok-stale", "grok-waiting"] {
+                    let isStale = ["stale", "incomplete-stale", "grok-stale"].contains(state)
                     let usedPercent: Double? = switch state {
                     case "surplus": 29.6
                     case "deficit": 65
@@ -22,7 +22,7 @@ struct WidgetSnapshotCheck {
                     case "low": 88 // 12% remaining
                     case "full", "incomplete-full": 0
                     case "zero": 100
-                    case "unknown-quota": nil
+                    case "unknown-quota", "grok-waiting": nil
                     default: 21 // 79% remaining
                     }
                     let usage: WidgetUsageData? = state == "empty" ? nil : WidgetUsageData(
@@ -36,7 +36,8 @@ struct WidgetSnapshotCheck {
                         rateResetsAt: now.addingTimeInterval(state == "expired" ? -60 : (["surplus", "deficit"].contains(state) ? 6 * 86_400 : 86_400)),
                         sourceIncomplete: state.hasPrefix("incomplete"),
                         quotaVelocity: ["surplus", "deficit"].contains(state) ? 1 : nil,
-                        tokenDay: state == "previous-day" ? Calendar.current.dateInterval(of: .day, for: now.addingTimeInterval(-86_400)) : nil)
+                        tokenDay: state == "previous-day" ? Calendar.current.dateInterval(of: .day, for: now.addingTimeInterval(-86_400)) : nil,
+                        isGrokBuild: state.hasPrefix("grok"))
                     let width: CGFloat = family == .systemSmall ? 170 : 360
                     let view = CodexMeterWidgetView(entry: UsageEntry(date: now, usage: usage), family: family)
                         .environment(\.colorScheme, scheme)

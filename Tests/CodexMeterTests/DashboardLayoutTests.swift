@@ -109,9 +109,17 @@ struct DashboardLayoutTests {
             let historyState = DashboardViewState()
             historyState.synchronizeHistoryContext(store.context?.id)
             historyState.showsAllHistoryCycles = true
-            let details = ScrollView { HistoryRecordsView(store: store, viewState: historyState) }
-                .defaultAppStorage(fixture.defaults)
-            try await render(details, name: "quota-details", size: .init(width: 910, height: 640), dark: dark)
+            historyState.openHistory(project: "/demo/Workspace-with-a-long-local-project-name", range: .today, model: "gpt-6.1")
+            for (page, name) in [(HistoryPage.usage, "filtered-history"), (.cycles, "quota-details"), (.resets, "reset-history")] {
+                historyState.historyPage = page
+                let details = ScrollView { HistoryRecordsView(store: store, viewState: historyState) }
+                    .background(DashboardPalette.canvas).foregroundStyle(DashboardPalette.ink)
+                    .tint(DashboardPalette.accent)
+                    .defaultAppStorage(fixture.defaults)
+                try await render(details, name: name, size: .init(width: 908, height: 640), dark: dark)
+            }
+            let floating = DesktopWidgetView(store: store, dismiss: {}).defaultAppStorage(fixture.defaults)
+            try await render(floating, name: "floating", size: .init(width: 300, height: 320), dark: dark)
             for id in ["general", "notifications", "api", "about"] {
                 fixture.defaults.set(id, forKey: SettingsView.selectedTabKey)
                 let view = SettingsView(store: store, accounts: accounts).defaultAppStorage(fixture.defaults)

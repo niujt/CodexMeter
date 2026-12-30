@@ -18,6 +18,13 @@ struct ForecastRiskView: View {
         VStack(alignment: .leading, spacing: 20) {
             PageHeader(title: "预测与风险", subtitle: "按近 1、6、24 小时的额度变化加权。样本不足时使用本周期平均速度。", store: store)
             if let rate {
+                HStack(spacing: 14) {
+                    QuotaHealthBadge(health: health)
+                    Text(health.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .dashboardSurface()
                 HStack(alignment: .top, spacing: 16) {
                     DashboardPanel {
                         VStack(alignment: .leading, spacing: 12) {
@@ -46,10 +53,11 @@ struct ForecastRiskView: View {
                             if case let .estimated(hours, _) = runway {
                                 let now = Date.now
                                 let projection = RunwayProjection(hours: hours, now: now, reset: rate.resetsAt)
-                                Label(projection.status(now: now, reset: rate.resetsAt),
-                                      systemImage: projection.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(DashboardPalette.quotaColor(projection.sufficient ? .green : .red))
+                                HStack(spacing: 5) {
+                                    Image(systemName: projection.sufficient ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                        .foregroundStyle(DashboardPalette.quotaColor(projection.sufficient ? .green : .red))
+                                    Text(projection.status(now: now, reset: rate.resetsAt))
+                                }.font(.callout.weight(.semibold))
                             } else {
                                 Text(runway.summary)
                             }
@@ -60,13 +68,8 @@ struct ForecastRiskView: View {
                 }.fixedSize(horizontal: false, vertical: true)
                 DashboardPanel {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("风险说明").font(.headline)
-                            Spacer()
-                            QuotaHealthBadge(health: health)
-                        }
+                        Text("重置与估算依据").font(.headline)
                         FlatDivider()
-                        RiskLine(icon: health.icon, color: health.color, title: "当前判断", detail: health.detail)
                         RiskLine(icon: "clock.arrow.circlepath", color: DashboardPalette.ink, title: "下次重置（本地时间）", detail: rate.resetsAt.formatted(.dateTime.year().month().day().hour().minute()))
                         RiskLine(icon: "chart.line.uptrend.xyaxis", color: DashboardPalette.secondaryInk, title: "估算依据", detail: store.measuredVelocity.map { "已使用近 \($0.description) 小时的额度变化样本。" } ?? "暂无连续变化样本，已使用本周期平均速度。")
                     }

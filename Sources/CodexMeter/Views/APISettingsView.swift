@@ -116,13 +116,15 @@ private struct ProviderAccountForm: View {
             }
             Spacer()
             if refreshing { ProgressView().controlSize(.small) }
-            Button(active ? "查看" : "查看并显示") {
+            APIRefreshButton(title: "查看", activate: active ? nil : { accounts.activate(account.id) }) {
                 viewedID = account.id
-                accounts.activate(account.id)
                 Task { await accounts.sessions[account.id]?.refresh(force: true) }
             }
-            .help("将此账户显示在菜单栏并立即刷新")
             .disabled(refreshing)
+            if !active {
+                Button("在菜单栏显示", systemImage: "menubar.rectangle") { accounts.activate(account.id) }
+                    .labelStyle(.iconOnly).help("在菜单栏显示此账户")
+            }
             Button("编辑", action: edit)
             Button("解除绑定…", role: .destructive) { pendingUnbind = account }
         }
@@ -160,7 +162,7 @@ private struct ProviderAccountForm: View {
                 Text("添加 \(provider.title) 账户")
             }
         } footer: {
-            Text("密钥保存在本机钥匙串。添加、替换或查看后，菜单栏显示该服务商的这个账户。")
+            Text("密钥保存在本机钥匙串。添加或替换密钥后，菜单栏会显示该账户。")
         }
     }
 

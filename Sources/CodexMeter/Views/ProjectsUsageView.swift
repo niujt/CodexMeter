@@ -8,10 +8,14 @@ struct ProjectsUsageView: View {
     @AppStorage("projectCostCNYPerUSD") private var exchangeRate = ""
     @State private var selection: ProjectSelection?
     @FocusState private var searchFocused: Bool
+    @State private var showsPricing = false
+    var showHistory: ((String, ProjectRange, String?) -> Void)?
 
-    init(store: UsageStore, pathStore: ProjectPathStore, viewState: DashboardViewState? = nil) {
+    init(store: UsageStore, pathStore: ProjectPathStore, viewState: DashboardViewState? = nil,
+         showHistory: ((String, ProjectRange, String?) -> Void)? = nil) {
         self.store = store
         self.pathStore = pathStore
+        self.showHistory = showHistory
         self.viewState = viewState ?? DashboardViewState()
     }
 
@@ -28,13 +32,7 @@ struct ProjectsUsageView: View {
         return discovered + followedOnly
     }
 
-    private var yuanPerDollar: Decimal? {
-        let value = exchangeRate.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.wholeMatch(of: /[0-9]{1,8}(\.[0-9]{1,8})?/) != nil,
-              let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
-              rate > 0 else { return nil }
-        return rate
-    }
+    private var yuanPerDollar: Decimal? { ProjectExchangeRate.parse(exchangeRate) }
 
     var body: some View {
         let projects = self.projects
@@ -60,7 +58,7 @@ struct ProjectsUsageView: View {
                         .help("需要最新采样和昨天同一时段的用量记录，仅对比已结束的整点时段")
                 }
                 Button("添加项目目录", systemImage: "folder.badge.plus") { pathStore.addFolder() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                 Button("刷新用量与账户额度", systemImage: "arrow.clockwise") {
                     Task { await store.refresh(userInitiated: true) }
                 }
@@ -73,39 +71,56 @@ struct ProjectsUsageView: View {
             DashboardPanel {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
+                        projectSearchField
                         Picker("时间范围", selection: $viewState.projectRange) {
                             ForEach(ProjectRange.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented).labelsHidden()
                         .frame(width: 228)
                         Toggle("显示完整路径", isOn: $viewState.showsFullProjectPaths)
-                            .toggleStyle(.switch)
+                            .toggleStyle(.switch).accessibilityLabel("显示完整路径")
                             .controlSize(.small)
-                        projectSearchField
-                        Spacer(minLength: 0)
-                        Text("\(visibleProjects.count) 个项目 · \(UsageFormatters.tokens(visibleTokens)) Token")
-                            .font(.callout).foregroundStyle(DashboardPalette.secondaryInk).fixedSize()
                     }
-
-                    FlatDivider()
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("API 等价费用按标准短上下文文本单价估算，实际扣费以账单为准。")
-                            Link("OpenAI 价格（\(ProjectAPICost.pricingDate) 核对）", destination: ProjectAPICost.pricingURL)
-                        }
-                        HStack {
-                            Text("人民币折算 · 1 USD =")
-                            TextField("输入汇率", text: $exchangeRate)
-                                .frame(width: 90)
-                                .accessibilityLabel("每美元折合人民币汇率")
-                            Text("CNY")
-                            if !exchangeRate.isEmpty, yuanPerDollar == nil {
-                                Text("请输入正数，小数点用英文句点").foregroundStyle(DashboardPalette.quotaColor(.red))
+                    HStack {
+                        Text("\(visibleProjects.count) 个项目 · \(UsageFormatters.tokens(visibleTokens)) Token")
+                            .font(.callout.weight(.medium)).monospacedDigit()
+                        Text("占比按所选时段全部项目计算").font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                        Spacer()
+                        Button {
+                            showsPricing.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("费用估算与汇率")
+                                if !exchangeRate.isEmpty, yuanPerDollar == nil {
+                                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DashboardPalette.quotaColor(.yellow))
+                                }
+                                Image(systemName: showsPricing ? "chevron.up" : "chevron.down")
                             }
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityValue(showsPricing ? "已展开" : "已收起")
                     }
-                    .font(.caption)
-                    .foregroundStyle(DashboardPalette.secondaryInk)
+                    if showsPricing {
+                        FlatDivider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("API 等价费用按标准短上下文文本单价估算，实际扣费以账单为准。")
+                                Link("OpenAI 价格（\(ProjectAPICost.pricingDate) 核对）", destination: ProjectAPICost.pricingURL)
+                            }
+                            HStack {
+                                Text("人民币折算 · 1 USD =")
+                                TextField("输入汇率", text: $exchangeRate)
+                                    .frame(width: 90)
+                                    .accessibilityLabel("每美元折合人民币汇率")
+                                Text("CNY")
+                                if !exchangeRate.isEmpty, yuanPerDollar == nil {
+                                    Text("请输入正数，小数点用英文句点").foregroundStyle(DashboardPalette.quotaColor(.red))
+                                }
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(DashboardPalette.secondaryInk)
+                    }
                 }
             }
 
@@ -124,13 +139,15 @@ struct ProjectsUsageView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 350)
             } else {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 0) {
                     ForEach(visibleProjects, id: \.path) { project in
+                        if project.path != visibleProjects.first?.path { FlatDivider().padding(.horizontal, 18) }
                         ProjectUsageRow(
                             project: project,
                             yuanPerDollar: yuanPerDollar,
                             total: totalTokens,
                             showFullPath: viewState.showsFullProjectPaths,
+                            showEstimate: showsPricing,
                             isFollowed: followedPaths.contains(project.path),
                             showDetails: { selection = ProjectSelection(path: project.path) },
                             showModel: { selection = ProjectSelection(path: project.path, model: $0) },
@@ -141,28 +158,34 @@ struct ProjectsUsageView: View {
                         )
                     }
                 }
+                .dashboardSurface()
             }
         }
         .padding(28)
-        .tint(DashboardPalette.ink)
+        .tint(DashboardPalette.accent)
         .progressViewStyle(FlatProgressStyle())
         .frame(maxWidth: 1_100, alignment: .leading)
+        .onChange(of: store.context?.id) { _, _ in selection = nil }
         .sheet(item: $selection) { selection in
             let project = projects.first { $0.path == selection.path } ?? ProjectUsage(path: selection.path, tokens: 0)
+            let action: (() -> Void)? = showHistory.map { navigate in
+                { navigate(selection.path, viewState.projectRange, selection.model) }
+            }
             if let model = selection.model {
                 ProjectModelSessionsSheet(
                     project: project,
                     yuanPerDollar: yuanPerDollar,
                     model: model,
                     range: viewState.projectRange,
-                    codexHome: store.context?.source.home
+                    codexHome: store.context?.source.home, showHistory: action
                 )
             } else {
                 ProjectDetailSheet(
                     project: project,
                     yuanPerDollar: yuanPerDollar,
                     range: viewState.projectRange,
-                    records: viewState.projectRange.records(store.snapshot.recentRecords, projectPath: selection.path)
+                    records: viewState.projectRange.records(store.snapshot.recentRecords, projectPath: selection.path),
+                    showHistory: action
                 )
             }
         }
@@ -195,8 +218,9 @@ struct ProjectsUsageView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-        .frame(minWidth: 145, maxWidth: 250)
+        .background(DashboardPalette.canvas, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(searchFocused ? DashboardPalette.accent : DashboardPalette.divider))
+        .frame(minWidth: 145, maxWidth: .infinity)
     }
 
     private func clearSearch() {
@@ -205,7 +229,17 @@ struct ProjectsUsageView: View {
     }
 }
 
-private struct ProjectSelection: Identifiable, Hashable {
+enum ProjectExchangeRate {
+    static func parse(_ exchangeRate: String) -> Decimal? {
+        let value = exchangeRate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.wholeMatch(of: /[0-9]{1,8}(\.[0-9]{1,8})?/) != nil,
+              let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
+              rate > 0 else { return nil }
+        return rate
+    }
+}
+
+struct ProjectSelection: Identifiable, Hashable {
     let path: String
     var model: String? = nil
     var id: Self { self }
@@ -216,6 +250,7 @@ private struct ProjectUsageRow: View {
     let yuanPerDollar: Decimal?
     let total: Int
     let showFullPath: Bool
+    let showEstimate: Bool
     let isFollowed: Bool
     let showDetails: () -> Void
     let showModel: (String) -> Void
@@ -238,12 +273,12 @@ private struct ProjectUsageRow: View {
         let estimate = project.tokens > 0 ? project.apiCost.summary(yuanPerDollar: yuanPerDollar) : nil
         let estimateTip = estimate.map { "API 等价费用 · \($0)" }
         let detailTip = project.path.isEmpty ? "查看未归属路径的用量记录" : "查看用量记录\n\(project.path)"
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 14) {
                 Button(action: showDetails) {
                     HStack(spacing: 14) {
                         Image(systemName: isFollowed ? "pin.fill" : "folder.fill")
-                            .font(.title3).foregroundStyle(DashboardPalette.secondaryInk).frame(width: 28)
+                            .font(.title3).foregroundStyle(DashboardPalette.accent).frame(width: 28)
                             .help(isFollowed ? "已关注" : "项目目录")
                         VStack(alignment: .leading, spacing: 4) {
                             Text(project.name).font(.headline).lineLimit(1).truncationMode(.middle)
@@ -259,15 +294,22 @@ private struct ProjectUsageRow: View {
                             Text("\(project.sessions) 个会话" + (project.lastActive.map { " · \($0.formatted(.dateTime.month().day().hour().minute()))" } ?? ""))
                                 .font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
                         }
+                        VStack(alignment: .trailing, spacing: 5) {
+                            Text(UsageFormatters.percentage(Double(project.tokens) / Double(max(1, total))))
+                                .font(.callout.weight(.medium)).monospacedDigit()
+                            ProgressView(value: Double(project.tokens), total: Double(max(1, total)))
+                                .accessibilityHidden(true)
+                        }.frame(width: 110)
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold)).foregroundStyle(DashboardPalette.secondaryInk)
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: 42).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DashboardRowStyle())
                 .help(estimateTip.map { "\($0)\n\(detailTip)" } ?? detailTip)
                 .accessibilityLabel("查看 \(project.name) 的用量记录")
                 .accessibilityValue("\(UsageFormatters.tokens(project.tokens)) Token，\(project.sessions) 个会话"
+                    + "，占比 \(UsageFormatters.percentage(Double(project.tokens) / Double(max(1, total))))"
                     + (estimateTip.map { "，\($0)" } ?? ""))
                 .accessibilityHint(Text(verbatim: project.path))
                 if isFollowed {
@@ -278,6 +320,11 @@ private struct ProjectUsageRow: View {
                     .buttonStyle(.plain).help("取消关注，保留本机目录和用量记录")
                     .accessibilityLabel("取消关注 \(project.name)")
                 }
+            }
+            if showEstimate, let estimateTip {
+                Text(estimateTip)
+                    .font(.caption.monospacedDigit()).foregroundStyle(DashboardPalette.secondaryInk)
+                    .padding(.leading, 42).textSelection(.enabled)
             }
             if !modelShares.isEmpty {
                 ScrollView(.horizontal) {
@@ -299,15 +346,11 @@ private struct ProjectUsageRow: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(.small)
                 .padding(.leading, 40)
             }
-            ProgressView(value: Double(project.tokens), total: Double(max(1, total)))
-                .tint(DashboardPalette.progress)
-                .accessibilityLabel("占此时间范围全部项目的 Token 比例")
         }
-        .padding(18)
-        .dashboardSurface()
+        .padding(.horizontal, 20).padding(.vertical, 13)
     }
 }
 
@@ -317,6 +360,7 @@ private struct ProjectModelSessionsSheet: View {
     let model: String
     let range: ProjectRange
     let codexHome: URL?
+    var showHistory: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var titles: [String: String] = [:]
 
@@ -331,6 +375,13 @@ private struct ProjectModelSessionsSheet: View {
                         .foregroundStyle(DashboardPalette.secondaryInk)
                 }
                 Spacer()
+                if let showHistory {
+                    Button("查看历史", systemImage: "clock") {
+                        dismiss()
+                        showHistory()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack(spacing: 18) {
@@ -396,11 +447,12 @@ private struct ProjectModelSessionsSheet: View {
     }
 }
 
-private struct ProjectDetailSheet: View {
+struct ProjectDetailSheet: View {
     let project: ProjectUsage
     let yuanPerDollar: Decimal?
     let range: ProjectRange
     let records: [UsageRecord]
+    var showHistory: (() -> Void)? = nil
     @State private var copied = false
     @Environment(\.dismiss) private var dismiss
 
@@ -415,6 +467,13 @@ private struct ProjectDetailSheet: View {
                         copied = NSPasteboard.general.setString(project.path, forType: .string)
                     }
                     .help(project.path)
+                }
+                if let showHistory {
+                    Button("查看历史", systemImage: "clock") {
+                        dismiss()
+                        showHistory()
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -451,6 +510,7 @@ private struct ProjectDetailSheet: View {
         }
         .padding(22)
         .frame(width: 600, height: 460)
+        .tint(DashboardPalette.accent)
     }
 }
 

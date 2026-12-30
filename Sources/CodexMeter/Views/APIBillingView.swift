@@ -9,9 +9,9 @@ struct APIAccountHeading: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "person.crop.circle")
+            Image(systemName: "person.crop.circle.fill")
                 .font(.system(size: 25, weight: .light))
-                .foregroundStyle(DashboardPalette.secondaryInk).accessibilityHidden(true)
+                .foregroundStyle(DashboardPalette.accent).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.title3.weight(.semibold)).lineLimit(2).help(name)
                 Text(provider).font(.subheadline).foregroundStyle(DashboardPalette.secondaryInk)
@@ -22,6 +22,32 @@ struct APIAccountHeading: View {
             } else if let onActivate {
                 Button("在菜单栏显示", systemImage: "menubar.rectangle", action: onActivate)
             }
+        }
+    }
+}
+
+/// Ordinary refresh leaves the menu selection alone. The split menu keeps the
+/// explicit refresh-and-display shortcut for a secondary account.
+struct APIRefreshButton: View {
+    let title: String
+    let activate: (() -> Void)?
+    let refresh: () -> Void
+
+    var body: some View {
+        if let activate {
+            Menu {
+                Button("刷新并在菜单栏显示") {
+                    activate()
+                    refresh()
+                }
+            } label: {
+                Label(title, systemImage: "arrow.clockwise")
+            } primaryAction: {
+                refresh()
+            }
+            .help("刷新当前账户，展开菜单可同时切换菜单栏显示")
+        } else {
+            Button(title, systemImage: "arrow.clockwise", action: refresh).help(title)
         }
     }
 }
@@ -49,12 +75,10 @@ struct APIBillingView: View {
                     Spacer()
                     Button("设置密钥", systemImage: "key") { openAPISettings() }
                 }
-                Button(isActive || onActivate == nil ? "刷新 API" : "刷新并显示", systemImage: "arrow.clockwise") {
-                    onActivate?()
+                APIRefreshButton(title: "刷新 API", activate: isActive ? nil : onActivate) {
                     Task { await billing.refresh(force: true) }
                 }
                 .disabled(!billing.hasCredential || billing.isRefreshing)
-                .help(isActive || onActivate == nil ? "刷新 API" : "立即查询并在菜单栏显示此账户")
             }
 
             if billing.isRefreshing { ProgressView("正在查询官方 API…").controlSize(.small) }
@@ -205,7 +229,7 @@ private struct OpenAIBudgetPanel: View {
                 }
                 HStack {
                     Text("预算 (USD)")
-                    TextField("100", text: $amount).frame(width: 92)
+                    TextField("100", text: $amount).frame(width: 92).accessibilityLabel("月度预算（美元）")
                     Picker("每月重置日", selection: $day) {
                         ForEach(1...31, id: \.self) { Text("\($0) 日").tag($0) }
                     }.fixedSize()

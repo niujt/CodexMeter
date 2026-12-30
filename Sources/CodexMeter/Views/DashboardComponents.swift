@@ -149,7 +149,7 @@ struct TokenUsageBreakdownView: View {
             }
             let values = [usage.uncachedInput, usage.cachedInputPortion, max(0, usage.output)]
             let names = ["非缓存输入", "缓存输入", "输出"]
-            let shades = [DashboardPalette.ink, DashboardPalette.ink.opacity(0.60), DashboardPalette.ink.opacity(0.25)]
+            let shades = [DashboardPalette.ink, DashboardPalette.ink.opacity(0.52), DashboardPalette.ink.opacity(0.22)]
             let total = values.reduce(0.0) { $0 + Double($1) }
             if total > 0 {
                 GeometryReader { bounds in
@@ -203,7 +203,14 @@ struct DashboardSidebar: View {
     var body: some View {
         VStack(spacing: 5) {
             ForEach(Array(Self.items.enumerated()), id: \.element.0) { index, item in
-                if index == 2 || index == 7 {
+                if showsTitles && (index == 0 || index == 2 || index == 7) {
+                    Text(index == 0 ? "概览" : index == 2 ? "用量分析" : "账户")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(DashboardPalette.secondaryInk)
+                        .frame(width: 124, alignment: .leading)
+                        .padding(.top, index == 0 ? 0 : 12)
+                        .accessibilityAddTraits(.isHeader)
+                } else if index == 2 || index == 7 {
                     FlatDivider().frame(width: showsTitles ? 134 : 26).padding(.vertical, 7)
                 }
                 let selected = selection == item.0
@@ -218,7 +225,7 @@ struct DashboardSidebar: View {
                         }
                     }
                     .padding(.horizontal, showsTitles ? 10 : 0)
-                    .foregroundStyle(selected ? DashboardPalette.surface : DashboardPalette.ink)
+                    .foregroundStyle(selected ? DashboardPalette.accent : DashboardPalette.ink)
                     .frame(width: showsTitles ? 146 : 42, height: 40, alignment: showsTitles ? .leading : .center)
                     .contentShape(Rectangle())
                 }
@@ -266,7 +273,12 @@ struct DashboardNavigationButtonStyle: ButtonStyle {
         let highlighted = hovered || configuration.isPressed
         return configuration.label
             .background {
-                shape.fill(selected ? DashboardPalette.ink : DashboardPalette.ink.opacity(highlighted ? 0.08 : 0))
+                shape.fill(selected ? DashboardPalette.selection : highlighted ? DashboardPalette.hover : .clear)
+            }
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(DashboardPalette.ink).frame(width: 3, height: 16)
+                }
             }
             .overlay {
                 if selected && contrast == .increased {
@@ -280,6 +292,22 @@ struct DashboardNavigationButtonStyle: ButtonStyle {
     }
 }
 
+/// Row buttons keep their full hit area and a visible pointer affordance.
+struct DashboardRowStyle: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(configuration.isPressed ? DashboardPalette.selection : hovered ? DashboardPalette.hover : .clear)
+                    .padding(.horizontal, -6)
+            }
+            .onHover { hovered = $0 }
+    }
+}
+
 struct DashboardPanel<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
@@ -287,7 +315,7 @@ struct DashboardPanel<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(.horizontal, 20).padding(.vertical, 17)
             .dashboardSurface()
     }
 }
@@ -335,6 +363,7 @@ struct SummaryMetric: View {
             Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75).help(value)
             Text(detail).font(.caption).foregroundStyle(DashboardPalette.secondaryInk)
+                .lineLimit(1).minimumScaleFactor(0.8).help(detail)
         }
     }
 }
@@ -370,7 +399,7 @@ extension QuotaHealth {
     }
 }
 
-/// Draws determinate progress in gray with the native value semantics intact.
+/// Draws determinate progress with the native value semantics intact.
 struct FlatProgressStyle: ProgressViewStyle {
     func makeBody(configuration: Configuration) -> some View {
         if let fraction = configuration.fractionCompleted {
@@ -383,7 +412,7 @@ struct FlatProgressStyle: ProgressViewStyle {
                             .frame(width: proxy.size.width * min(1, max(0, fraction)))
                     }
                 }
-                .frame(height: 3)
+                .frame(height: 4).clipShape(Capsule())
                 configuration.currentValueLabel
             }
         } else {
